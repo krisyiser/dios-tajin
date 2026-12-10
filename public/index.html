@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121d1b">
+<title>Dios Tajín · Cámara</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./camara.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.min.js"}}</script>
+</head>
+<body data-mode="camara">
+<main>
+  <video id="preview" autoplay muted playsinline aria-label="Vista de la cámara trasera"></video>
+  <canvas id="mundo" aria-label="Monolito en realidad aumentada" hidden></canvas>
+  <model-viewer id="pieza" alt="Monolito del Dios Tajín sobre su base de lajas" camera-controls camera-orbit="-74deg 80deg 106%" shadow-intensity=".85" exposure="1.05" touch-action="none" interaction-prompt="none" hidden></model-viewer>
+  <header>
+    <h1>Dios <i>Tajín</i></h1>
+    <nav aria-label="Modo de visualización">
+      <button id="bc" aria-pressed="true"><span class="cam-icon" aria-hidden="true"></span>Cámara</button>
+      <button id="bo" aria-pressed="false"><span class="obj-icon" aria-hidden="true">◇</span>Objeto</button>
+    </nav>
+  </header>
+  <div id="reticle" aria-hidden="true" hidden><span></span></div>
+  <footer>
+    <section class="guide" aria-live="polite" aria-atomic="true">
+      <span class="indicator" aria-hidden="true"></span>
+      <div><h2 id="title">Abriendo la cámara</h2><p id="hint">Permite el acceso a la cámara para explorar el suelo.</p></div>
+    </section>
+    <button id="action" class="control" hidden></button>
+    <div id="lights" hidden><label for="light">Luz</label><select id="light"><option value="">Ambiente</option><option value="./rasante-1.hdr">Rasante de un lado</option><option value="./rasante-2.hdr">Rasante del lado opuesto</option></select><a href="./creditos.html">Créditos</a></div>
+  </footer>
+</main>
+<script type="module" src="./camara.js"></script>
+</body></html>
