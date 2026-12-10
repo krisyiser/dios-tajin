@@ -1,14 +1,13 @@
 import * as THREE from 'three';
-import {GLTFLoader} from './vendor/three/examples/jsm/loaders/GLTFLoader.js';
 
 let asset, engine;
 export function loadStone() {
-  if (!asset) asset = new GLTFLoader().loadAsync('./monolito-surcos.glb').then(gltf => gltf.scene).catch(e => {asset = null; throw e});
+  if (!asset) asset = import('./vendor/three/examples/jsm/loaders/GLTFLoader.js').then(({GLTFLoader}) => new GLTFLoader().loadAsync('./monolito-surcos.glb')).then(gltf => gltf.scene).catch(e => {asset = null; throw e});
   return asset;
 }
 export function loadEngine() {
-  if (window.XR8) return Promise.resolve(window.XR8);
   if (engine) return engine;
+  if (window.XR8) return Promise.resolve(window.XR8);
   window.THREE = THREE;
   engine = new Promise((resolve, reject) => {
     const script = document.createElement('script');
@@ -44,48 +43,74 @@ export function horizontalPatch(origin, direction, points) {
   }
   candidates.sort((a,b) => a.y-b.y);
   let best = null, score = 0, end = 0;
-  for (let i = 0; i < candidates.length; i++) {
-    while (end < candidates.length && candidates[end].y-candidates[i].y < .065) end++;
-    const n = end-i;
-    if (n < 4 || n <= score) continue;
-    let sx=0, sz=0, xx=0, zz=0, xz=0;
-    for (let k=i; k<end; k++) {
-      const {x,z}=candidates[k];
-      sx+=x; sz+=z; xx+=x*x; zz+=z*z; xz+=x*z;
+  let sx=0, sz=0, xx=0, zz=0, xz=0;
+  // Slide the height band once. Reusing sums keeps dense point clouds inexpensive.
+  function accumulate(p, sign) {
+    const x=p.x-origin.x, z=p.z-origin.z;
+    sx+=sign*x; sz+=sign*z;
+    xx+=sign*x*x; zz+=sign*z*z; xz+=sign*x*z;
+  }
+  for (let i=0; i<candidates.length; i++) {
+    if(i) accumulate(candidates[i-1],-1);
+    while(end<candidates.length && candidates[end].y-candidates[i].y<.065) {
+      accumulate(candidates[end++],1);
     }
-    xx=xx/n-(sx/n)**2; zz=zz/n-(sz/n)**2; xz=xz/n-sx*sz/n**2;
-    if ((xx+zz-Math.hypot(xx-zz,2*xz))*.5 < .0012) continue;
+    const n=end-i;
+    if(n<3 || n<=score) continue;
+    const mx=sx/n, mz=sz/n;
+    const vx=xx/n-mx*mx, vz=zz/n-mz*mz, cov=xz/n-mx*mz;
+    if((vx+vz-Math.hypot(vx-vz,2*cov))*.5<.0012) continue;
     const y=candidates[(i+end-1)>>1].y;
     const t=(y-origin.y)/direction.y;
-    const x=origin.x+t*direction.x, z=origin.z+t*direction.z;
-    if (Math.hypot(x-sx/n,z-sz/n)>.35) continue;
-    best=new THREE.Vector3(x,y,z);score=n;
+    const dx=t*direction.x, dz=t*direction.z;
+    if(Math.hypot(dx-mx,dz-mz)>.35) continue;
+    if(n===3){
+      // A sparse map can corroborate the engine's ground plane only when
+      // three separated landmarks enclose the reticle on that plane.
+      const [a,b,c]=candidates.slice(i,end);
+      if(Math.max(Math.abs(a.y),Math.abs(c.y))>.045 || c.y-a.y>.025)continue;
+      const x=origin.x+dx, z=origin.z+dz;
+      const side=(u,v)=>(v.x-u.x)*(z-u.z)-(v.z-u.z)*(x-u.x);
+      const ab=side(a,b), bc=side(b,c), ca=side(c,a);
+      if(!((ab>0 && bc>0 && ca>0)||(ab<0 && bc<0 && ca<0)))continue;
+    }
+    best=new THREE.Vector3(origin.x+dx,y,origin.z+dz);score=n;
   }
   return best;
 }
 
-export function startWorld(xr, canvas, stone, ui) {
+export function startWorld(xr, canvas, ui, mark = () => {}) {
   let closed=false, placed=false, scene, camera, anchor, marker, shadow;
   let lastCheck=-Infinity, candidate=null, since=0, lastGood=0, progress=0, prevTime=0;
   const floor=new THREE.Plane(new THREE.Vector3(0,1,0),0);
-  const height=new THREE.Box3().setFromObject(stone).getSize(new THREE.Vector3()).y;
+  const reference=new THREE.Vector3();
+  const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?180:2400;
+  let mesh=null, height=0, observations=0, scanningSince=0;
   const ray=new THREE.Raycaster();
   const centre=new THREE.Vector2(0,0);
   const resources=[];
   const group=new THREE.Group();
-  const materialMap=new Map();
-  const mesh=stone.clone(true);
-  mesh.traverse(o=>{
-    if(!o.isMesh) return;
-    if(!materialMap.has(o.material)){
-      const mat=o.material.clone();mat.clippingPlanes=[floor];
-      materialMap.set(o.material,mat);resources.push(mat);
-    }
-    o.material=materialMap.get(o.material);
-  });
-  group.add(mesh);group.visible=false;
+  group.visible=false;
+  function setStone(stone){
+    if(closed || mesh)return;
+    mesh=stone.clone(true);
+    const materialMap=new Map();
+    mesh.traverse(o=>{
+      if(!o.isMesh)return;
+      if(!materialMap.has(o.material)){
+        const mat=o.material.clone();mat.clippingPlanes=[floor];
+        materialMap.set(o.material,mat);resources.push(mat);
+      }
+      o.material=materialMap.get(o.material);
+    });
+    height=new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3()).y;
+    mesh.position.y=-height-.012;
+    group.add(mesh);
+    prevTime=performance.now();
+    mark('modelo');
+  }
   function reset(){
-    placed=false;candidate=null;since=0;lastCheck=-Infinity;
+    placed=false;candidate=null;observations=0;since=0;lastGood=0;lastCheck=-Infinity;scanningSince=performance.now();
     group.visible=false;if(shadow)shadow.visible=false;
     if(marker)marker.visible=false;
     ui('scan');
@@ -110,43 +135,50 @@ export function startWorld(xr, canvas, stone, ui) {
     shadow=new THREE.Mesh(new THREE.PlaneGeometry(.91,.87),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));
     shadow.rotation.x=-Math.PI/2;anchor.add(shadow);
     resources.push(marker.geometry,marker.material,shadow.geometry,shadow.material,tex);
-    reset();canvas.hidden=false;
+    mark('inicio');reset();canvas.hidden=false;
   }
   function update({processCpuResult}) {
     if(closed || !camera)return;
     const now=performance.now(), reality=processCpuResult?.reality;
     if(reality?.trackingStatus!=='NORMAL') {
       marker.visible=false;group.visible=false;shadow.visible=false;candidate=null;prevTime=now;
-      ui(placed?'lost':'scan');return;
+      ui(placed?'lost':(now-scanningSince>1400?'scale':'scan'));return;
     }
+    mark('seguimiento');
     if(placed){
+      if(!mesh){ui('waitingStone');return}
       group.visible=shadow.visible=true;
-      progress=Math.min(1,progress+Math.min(100,now-prevTime)/(matchMedia('(prefers-reduced-motion: reduce)').matches?180:2400));
+      progress=Math.min(1,progress+Math.min(100,now-prevTime)/duration);
       prevTime=now;
       const eased=progress*progress*(3-2*progress);
       mesh.position.y=-(height+.012)*(1-eased);
       shadow.material.opacity=.15+.75*eased;
       ui(progress<1?'rise':'placed');return;
     }
-    if(now-lastCheck<85)return;
+    if(now-lastCheck<65)return;
     lastCheck=now;
     ray.setFromCamera(centre,camera);
     const hit=horizontalPatch(ray.ray.origin,ray.ray.direction,reality.worldPoints);
     if(!hit){
-      if(now-lastGood>230){candidate=null;marker.visible=false;ui('scan')}
+      if(now-lastGood>200){candidate=null;marker.visible=false;ui(now-scanningSince>4500?'texture':'scan')}
       return;
     }
-    if(!candidate || candidate.distanceTo(hit)>.115){candidate=hit.clone();since=now}
-    else candidate.lerp(hit,.28);
+    if(!candidate || now-lastGood>200 || reference.distanceTo(hit)>.115){
+      reference.copy(hit);candidate=hit.clone();since=now;observations=1;
+    }else{
+      candidate.lerp(hit,.35);observations++;
+    }
     lastGood=now;
     marker.position.copy(candidate);marker.position.y+=.004;marker.visible=true;ui('steady');
-    if(now-since<850)return;
+    if(now-since<360 || observations<4)return;
+    mark('suelo');
     placed=true;prevTime=now;progress=0;marker.visible=false;
     group.position.copy(candidate);
     group.rotation.y=Math.atan2(camera.position.z-candidate.z,candidate.x-camera.position.x);
     floor.constant=-candidate.y;
-    mesh.position.y=-height-.012;group.visible=true;
-    shadow.position.copy(candidate);shadow.position.y+=.002;shadow.visible=true;ui('rise');
+    if(mesh)mesh.position.y=-height-.012;
+    group.visible=Boolean(mesh);
+    shadow.position.copy(candidate);shadow.position.y+=.002;shadow.visible=Boolean(mesh);ui(mesh?'rise':'waitingStone');
   }
   xr.XrController.configure({scale:'absolute',enableWorldPoints:true,disableWorldTracking:false});
   const modules=[xr.GlTextureRenderer.pipelineModule(),xr.Threejs.pipelineModule(),xr.XrController.pipelineModule()];
@@ -161,8 +193,9 @@ export function startWorld(xr, canvas, stone, ui) {
     }
   }
   function resize(){
-    canvas.width=Math.round(innerWidth*Math.min(devicePixelRatio,2));
-    canvas.height=Math.round(innerHeight*Math.min(devicePixelRatio,2));
+    const ratio=Math.min(devicePixelRatio,1.5,1440/Math.max(innerWidth,innerHeight));
+    canvas.width=Math.round(innerWidth*ratio);
+    canvas.height=Math.round(innerHeight*ratio);
   }
   canvas.hidden=false;resize();window.addEventListener('resize',resize);
   xr.addCameraPipelineModules(modules);
@@ -170,5 +203,5 @@ export function startWorld(xr, canvas, stone, ui) {
     const run=xr.run({canvas,allowedDevices:xr.XrConfig.device().MOBILE,cameraConfig:{direction:xr.XrConfig.camera().BACK}});
     if(run?.catch)run.catch(error=>{console.warn('Sesión:',String(error));if(!closed)ui('error')});
   } catch(e){stop();throw e}
-  return {stop,reset};
+  return {stop,reset,setStone};
 }

@@ -6,7 +6,10 @@ const guidance={
   opening:['Abriendo la cámara','Permite el acceso a la cámara trasera.'],
   loading:['Apunta hacia el suelo','Busca una superficie plana, con textura y buena luz.'],
   motion:['Activa el seguimiento','Permite el movimiento del celular para ubicar la superficie.','Continuar'],
-  scan:['Busca una superficie plana','Apunta hacia abajo y mueve el celular despacio de lado a lado.'],
+  scan:['Busca una superficie plana','Apunta al suelo y acerca y aleja el teléfono suavemente.'],
+  scale:['Calibrando la distancia','Acerca el teléfono al suelo y vuelve a alejarlo, manteniendo la misma zona en la mira.'],
+  texture:['Busca detalles en el suelo','Prueba sobre una junta, una grieta o una piedra que tenga contraste y buena luz.'],
+  waitingStone:['Suelo confirmado','La posición está lista. El monolito aparecerá cuando termine de cargar.'],
   steady:['Superficie localizada','Mantén la mira quieta aquí un instante.'],
   rise:['El monolito está emergiendo','Mantén el celular apuntando a la base.'],
   placed:['Monolito del Dios Tajín','Muévete alrededor para descubrir sus relieves.','Colocar de nuevo'],
@@ -26,7 +29,7 @@ function show(state){
   const [title,hint,label]=guidance[state];
   $('title').textContent=title;$('hint').textContent=hint;
   action.hidden=!label;action.textContent=label||'';
-  $('reticle').hidden=!['scan','steady'].includes(state);
+  $('reticle').hidden=!['scan','scale','texture','steady'].includes(state);
   $('reticle').classList.toggle('stable',state==='steady');
   document.body.dataset.phase=state;
 }
@@ -34,7 +37,7 @@ function releasePreview(){
   stream?.getTracks().forEach(t=>t.stop());stream=null;preview.srcObject=null;
 }
 function leave(){
-  ++revision;clearTimeout(watchdog);releasePreview();
+  ++revision;clearTimeout(watchdog);releasePreview();action.disabled=false;timingPanel.hidden=true;
   const previous=world;world=null;
   if(previous)previous.stop();
   canvas.hidden=true;preview.hidden=true;
@@ -65,13 +68,37 @@ $('light').onchange=e=>{
   if(e.target.value)object.setAttribute('environment-image',e.target.value);
   else object.removeAttribute('environment-image');
 };
+let preparation;
+function prepareTracking(){
+  if(!preparation){
+    preparation=import('./mundo.js').then(async module=>({module,xr:await module.loadEngine()}))
+      .catch(error=>{preparation=null;throw error});
+  }
+  return preparation;
+}
+const timingPanel=$('timing');
+const measure=new URLSearchParams(location.search).get('prueba')==='1';
+function timer(){
+  if(!measure)return ()=>{};
+  const start=performance.now();
+  const labels={inicio:'Motor',seguimiento:'Seguimiento',suelo:'Suelo',modelo:'Modelo'};
+  const times=new Map();
+  timingPanel.hidden=false;
+  timingPanel.textContent='Medición iniciada tras los permisos';
+  return key=>{
+    if(times.has(key))return;
+    times.set(key,((performance.now()-start)/1000).toFixed(1)+' s');
+    timingPanel.textContent=Object.entries(labels).map(([k,label])=>label+' '+(times.get(k)??'…')).join(' · ');
+  };
+}
 async function track(token){
+  const mark=timer();
   show('loading');
   try{
-    const module=await import('./mundo.js');
-    const [xr,stone]=await Promise.all([module.loadEngine(),module.loadStone()]);
+    const {module,xr}=await prepareTracking();
     if(token!==revision)return;
     releasePreview();
+    // Release the preview camera before the tracking engine opens it on iOS.
     await new Promise(resolve=>setTimeout(resolve,300));
     if(token!==revision)return;
     const onState=state=>{
@@ -83,7 +110,10 @@ async function track(token){
       preview.hidden=true;show(state);
     };
     watchdog=setTimeout(()=>onState('error'),35000);
-    world=module.startWorld(xr,canvas,stone,onState);
+    const session=module.startWorld(xr,canvas,onState,mark);
+    world=session;
+    const stone=await module.loadStone();
+    if(token===revision)session.setStone(stone);
   }catch(error){
     console.warn('Preparación RA:',String(error));
     if(token===revision){leave();show('error')}
@@ -92,18 +122,21 @@ async function track(token){
 const motionAPIs=[window.DeviceMotionEvent,window.DeviceOrientationEvent].filter(api=>typeof api?.requestPermission==='function');
 async function enableMotion(){
   const token=revision;
+  action.disabled=true;
   // iOS requires both requests to originate in this button's click.
   try{
     const grants=await Promise.all(motionAPIs.map(api=>api.requestPermission()));
     if(token!==revision)return;
     if(!grants.every(p=>p==='granted')){leave();show('deniedMotion');return}
-    motionGranted=true;await track(token);
+    motionGranted=true;action.disabled=false;await track(token);
   }catch{if(token===revision){leave();show('deniedMotion')}}
 }
 async function openCamera(){
   const token=switchMode('camara');show('opening');
   if(!mobile){show('noCamera');return}
   if(!navigator.mediaDevices?.getUserMedia){show('noCamera');return}
+  // Warm the tracking engine while the visitor grants camera and motion access.
+  void prepareTracking().catch(()=>{});
   try{
     const capture=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
     if(token!==revision){capture.getTracks().forEach(t=>t.stop());return}
