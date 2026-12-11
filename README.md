@@ -1,6 +1,6 @@
 # Dios Tajín en realidad aumentada
 
-Experiencia web para colocar el monolito sobre una superficie con la cámara del celular. El modo **Objeto** permite girar la pieza, acercarla e iluminar los relieves. El sitio estático, el modelo 3D y el motor de seguimiento están en `public/`.
+Experiencia web para colocar el monolito sobre la señal impresa «Apunta aquí» con la cámara del celular. El modo **Objeto** permite girar la pieza, acercarla e iluminar los relieves. El sitio estático, el modelo 3D y el motor de seguimiento están en `public/`.
 
 ## Publicar desde GitHub
 
@@ -19,10 +19,13 @@ Para revisar el proyecto en una computadora con Python, ejecuta `python -m http.
 
 ## Prueba con el celular
 
-Abre la dirección HTTPS en el navegador del teléfono y concede los permisos de cámara y movimiento que solicite. Apunta a un suelo plano e iluminado con textura. Acerca y aleja el teléfono suavemente mientras apuntas al mismo detalle en el suelo y mantén la mira estable cuando aparezca **Superficie localizada**. Comprueba que el monolito emerge y que su base sigue en el mismo punto al rodearlo. Toca **Objeto**, gira la pieza y regresa a **Cámara**.
+1. [Descarga la señal de suelo](https://diostajin.netlify.app/marca-de-suelo.pdf) e imprímela en papel carta, a tamaño real (100 %). Mide la barra de control de 5 cm. El marco completo mide 18 × 24 cm.
+2. Fija la señal plana al suelo. La cruz marca el centro de la base y la flecha apunta hacia donde mirará el rostro. Para repetir el encuadre, marca también dónde se colocarán el fotógrafo y la persona.
+3. Escanea el QR de la hoja o [abre la cámara](https://diostajin.netlify.app/) y concede el permiso. Encuadra la señal completa y mantén la hoja visible mientras emerge la pieza. Al perderla de vista se oculta. Al recuperarla, continúa en su lugar.
+4. Toca **Tomar foto** y **Guardar foto**. En iPhone también puedes mantener pulsada la imagen. En **Objeto** puedes girar y acercar la pieza.
 
-El QR anterior apunta al alojamiento original. Para que los turistas entren directamente en Netlify, genera el QR con la URL definitiva del proyecto o de su dominio personalizado.
+El modelo con la base mide aproximadamente 1,13 m en la escena calibrada. Cambiar el tamaño de impresión cambia la escala física representada. La distancia y la altura del teléfono determinan cómo se ve la pieza en la foto.
+
+Para comparar Safari y Brave abre [la prueba con tiempos](https://diostajin.netlify.app/?prueba=1). «Motor» registra el inicio del seguimiento, «Marca» el primer reconocimiento y «Modelo» la carga de la pieza. Los tiempos se cuentan desde la activación tras el permiso de cámara.
 
 Los créditos fotográficos están en `public/creditos.html`. Las licencias de Three.js y del motor de seguimiento se incluyen en `public/vendor/`.
-
-Para comparar Safari y Brave en el iPhone, abre la página con `?prueba=1`. Los tiempos son acumulados desde la activación del seguimiento tras los permisos. «Motor» indica que arrancó la cámara de seguimiento, «Seguimiento» que el motor obtuvo una posición estable y «Suelo» que confirmó la superficie. «Modelo» registra la carga de la pieza por separado. Recarga la página para cada medición.

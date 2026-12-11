@@ -28,180 +28,129 @@ export function loadEngine() {
   return engine;
 }
 
-// Estimate a horizontal patch from tracked points around the central viewing ray.
-// Require support in two directions so vertical edges cannot become a floor.
-export function horizontalPatch(origin, direction, points) {
-  if (direction.y > -.15 || !points?.length) return null;
-  const candidates = [];
-  for (const item of points) {
-    const p = item.position;
-    const t = (p.y - origin.y) / direction.y;
-    if (!(t > .45 && t < 4.5 && origin.y-p.y > .16)) continue;
-    const dx = p.x - (origin.x + t*direction.x);
-    const dz = p.z - (origin.z + t*direction.z);
-    if (dx*dx+dz*dz < .52**2) candidates.push(p);
-  }
-  candidates.sort((a,b) => a.y-b.y);
-  let best = null, score = 0, end = 0;
-  let sx=0, sz=0, xx=0, zz=0, xz=0;
-  // Slide the height band once. Reusing sums keeps dense point clouds inexpensive.
-  function accumulate(p, sign) {
-    const x=p.x-origin.x, z=p.z-origin.z;
-    sx+=sign*x; sz+=sign*z;
-    xx+=sign*x*x; zz+=sign*z*z; xz+=sign*x*z;
-  }
-  for (let i=0; i<candidates.length; i++) {
-    if(i) accumulate(candidates[i-1],-1);
-    while(end<candidates.length && candidates[end].y-candidates[i].y<.065) {
-      accumulate(candidates[end++],1);
-    }
-    const n=end-i;
-    if(n<3 || n<=score) continue;
-    const mx=sx/n, mz=sz/n;
-    const vx=xx/n-mx*mx, vz=zz/n-mz*mz, cov=xz/n-mx*mz;
-    if((vx+vz-Math.hypot(vx-vz,2*cov))*.5<.0012) continue;
-    const y=candidates[(i+end-1)>>1].y;
-    const t=(y-origin.y)/direction.y;
-    const dx=t*direction.x, dz=t*direction.z;
-    if(Math.hypot(dx-mx,dz-mz)>.35) continue;
-    if(n===3){
-      // A sparse map can corroborate the engine's ground plane only when
-      // three separated landmarks enclose the reticle on that plane.
-      const [a,b,c]=candidates.slice(i,end);
-      if(Math.max(Math.abs(a.y),Math.abs(c.y))>.045 || c.y-a.y>.025)continue;
-      const x=origin.x+dx, z=origin.z+dz;
-      const side=(u,v)=>(v.x-u.x)*(z-u.z)-(v.z-u.z)*(x-u.x);
-      const ab=side(a,b), bc=side(b,c), ca=side(c,a);
-      if(!((ab>0 && bc>0 && ca>0)||(ab<0 && bc<0 && ca<0)))continue;
-    }
-    best=new THREE.Vector3(origin.x+dx,y,origin.z+dz);score=n;
-  }
-  return best;
+const TARGET = 'tajin-foto-v1';
+const PRINT_HEIGHT = .24; // 240 mm from top to bottom of the printed frame.
+export async function loadTarget(){
+  const response=await fetch('./image-targets/tajin-foto-v1.json');
+  if(!response.ok)throw new Error('No se pudo cargar la señal');
+  return response.json();
 }
 
-export function startWorld(xr, canvas, ui, mark = () => {}) {
-  let closed=false, placed=false, scene, camera, anchor, marker, shadow;
-  let lastCheck=-Infinity, candidate=null, since=0, lastGood=0, progress=0, prevTime=0;
-  const floor=new THREE.Plane(new THREE.Vector3(0,1,0),0);
-  const reference=new THREE.Vector3();
+export function startWorld(xr, canvas, target, ui, mark = () => {}) {
+  const anchor=new THREE.Group();
+  const mount=new THREE.Group();
+  // Target axes: +Y points to the printed top, +Z comes out of the paper.
+  // Stone: +Y is up, -X is the face. Rotate the face toward the printed bottom.
+  mount.rotation.order='XYZ';
+  mount.rotation.set(Math.PI/2,Math.PI/2,0);
+  anchor.add(mount);
+  anchor.visible=false;
+  const floor=new THREE.Plane();
+  const normal=new THREE.Vector3();
   const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?180:2400;
-  let mesh=null, height=0, observations=0, scanningSince=0;
-  const ray=new THREE.Raycaster();
-  const centre=new THREE.Vector2(0,0);
-  const resources=[];
-  const group=new THREE.Group();
-  group.visible=false;
-  function setStone(stone){
-    if(closed || mesh)return;
-    mesh=stone.clone(true);
-    const materialMap=new Map();
-    mesh.traverse(o=>{
+  const resources=new Set();
+  let closed=false, active=false, recognized=false, seen=false, lastFrame=0;
+  let elapsed=0, height=0, stone=null, lightRig=null;
+  function setStone(source){
+    if(closed || stone)return;
+    stone=source.clone(true);
+    const materials=new Map();
+    stone.traverse(o=>{
       if(!o.isMesh)return;
-      if(!materialMap.has(o.material)){
-        const mat=o.material.clone();mat.clippingPlanes=[floor];
-        materialMap.set(o.material,mat);resources.push(mat);
+      if(!materials.has(o.material)){
+        const mat=o.material.clone();
+        mat.clippingPlanes=[floor];
+        materials.set(o.material,mat);resources.add(mat);
       }
-      o.material=materialMap.get(o.material);
+      o.material=materials.get(o.material);
     });
-    height=new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3()).y;
-    mesh.position.y=-height-.012;
-    group.add(mesh);
-    prevTime=performance.now();
+    const bounds=new THREE.Box3().setFromObject(stone);
+    height=bounds.max.y-bounds.min.y;
+    stone.position.y-=bounds.min.y;
+    const lift=new THREE.Group();
+    lift.add(stone);mount.add(lift);
+    lift.position.y=-height-.01;
     mark('modelo');
   }
-  function reset(){
-    placed=false;candidate=null;observations=0;since=0;lastGood=0;lastCheck=-Infinity;scanningSince=performance.now();
-    group.visible=false;if(shadow)shadow.visible=false;
-    if(marker)marker.visible=false;
-    ui('scan');
+  function observed({detail}){
+    if(closed || detail.name!==TARGET)return;
+    const {position:p,rotation:q,scaledHeight,scale}=detail;
+    const unitsPerMeter=scaledHeight*scale/PRINT_HEIGHT;
+    if(!p || !q || ![p.x,p.y,p.z,q.x,q.y,q.z,q.w,unitsPerMeter].every(Number.isFinite) || unitsPerMeter<=0)return;
+    // All geometry, including the base, shares this one uniform metric transform.
+    anchor.position.copy(p);
+    anchor.quaternion.copy(q).normalize();
+    anchor.scale.setScalar(unitsPerMeter);
+    normal.set(0,0,1).applyQuaternion(anchor.quaternion);
+    floor.setFromNormalAndCoplanarPoint(normal,anchor.position);
+    if(!recognized)lastFrame=performance.now();
+    recognized=true;seen=true;mark('marca');
   }
-  function init() {
+  function lost({detail}){
+    if(closed || detail.name!==TARGET)return;
+    recognized=false;anchor.visible=false;
+    ui(seen?'lost':'scan');
+  }
+  function start(){
     if(closed)return;
-    const view=xr.Threejs.xrScene();scene=view.scene;camera=view.camera;
-    view.renderer.localClippingEnabled=true;
-    camera.position.set(0,1.5,0);
-    xr.XrController.updateCameraProjectionMatrix({origin:camera.position,facing:camera.quaternion});
-    anchor=new THREE.Group();scene.add(anchor);anchor.add(group);
-    const light=new THREE.DirectionalLight(0xfff1d8,2.15);
-    light.position.set(-2.8,4,2);
-    anchor.add(new THREE.HemisphereLight(0xf5f5e5,0x8f9385,1.85),light);
-    marker=new THREE.Mesh(new THREE.RingGeometry(.175,.184,64),new THREE.MeshBasicMaterial({color:0xc9f7d5,transparent:true,opacity:.92,depthWrite:false}));
-    marker.rotation.x=-Math.PI/2;anchor.add(marker);
-    const disk=document.createElement('canvas');disk.width=disk.height=96;
-    const ctx=disk.getContext('2d'), grad=ctx.createRadialGradient(48,48,3,48,48,47);
-    grad.addColorStop(0,'rgba(15,18,11,.62)');grad.addColorStop(1,'rgba(15,18,11,0)');
-    ctx.fillStyle=grad;ctx.fillRect(0,0,96,96);
-    const tex=new THREE.CanvasTexture(disk);
-    shadow=new THREE.Mesh(new THREE.PlaneGeometry(.91,.87),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));
-    shadow.rotation.x=-Math.PI/2;anchor.add(shadow);
-    resources.push(marker.geometry,marker.material,shadow.geometry,shadow.material,tex);
-    mark('inicio');reset();canvas.hidden=false;
+    const {scene,renderer}=xr.Threejs.xrScene();
+    renderer.localClippingEnabled=true;
+    scene.add(anchor);
+    lightRig=new THREE.Group();
+    const key=new THREE.DirectionalLight(0xfff1d8,2.15);
+    key.position.set(-2.8,3,3);
+    lightRig.add(new THREE.HemisphereLight(0xf5f5e5,0x8f9385,1.85),key);
+    scene.add(lightRig);
+    active=true;mark('inicio');ui('scan');
   }
-  function update({processCpuResult}) {
-    if(closed || !camera)return;
-    const now=performance.now(), reality=processCpuResult?.reality;
-    if(reality?.trackingStatus!=='NORMAL') {
-      marker.visible=false;group.visible=false;shadow.visible=false;candidate=null;prevTime=now;
-      ui(placed?'lost':(now-scanningSince>1400?'scale':'scan'));return;
-    }
-    mark('seguimiento');
-    if(placed){
-      if(!mesh){ui('waitingStone');return}
-      group.visible=shadow.visible=true;
-      progress=Math.min(1,progress+Math.min(100,now-prevTime)/duration);
-      prevTime=now;
-      const eased=progress*progress*(3-2*progress);
-      mesh.position.y=-(height+.012)*(1-eased);
-      shadow.material.opacity=.15+.75*eased;
-      ui(progress<1?'rise':'placed');return;
-    }
-    if(now-lastCheck<65)return;
-    lastCheck=now;
-    ray.setFromCamera(centre,camera);
-    const hit=horizontalPatch(ray.ray.origin,ray.ray.direction,reality.worldPoints);
-    if(!hit){
-      if(now-lastGood>200){candidate=null;marker.visible=false;ui(now-scanningSince>4500?'texture':'scan')}
-      return;
-    }
-    if(!candidate || now-lastGood>200 || reference.distanceTo(hit)>.115){
-      reference.copy(hit);candidate=hit.clone();since=now;observations=1;
-    }else{
-      candidate.lerp(hit,.35);observations++;
-    }
-    lastGood=now;
-    marker.position.copy(candidate);marker.position.y+=.004;marker.visible=true;ui('steady');
-    if(now-since<360 || observations<4)return;
-    mark('suelo');
-    placed=true;prevTime=now;progress=0;marker.visible=false;
-    group.position.copy(candidate);
-    group.rotation.y=Math.atan2(camera.position.z-candidate.z,candidate.x-camera.position.x);
-    floor.constant=-candidate.y;
-    if(mesh)mesh.position.y=-height-.012;
-    group.visible=Boolean(mesh);
-    shadow.position.copy(candidate);shadow.position.y+=.002;shadow.visible=Boolean(mesh);ui(mesh?'rise':'waitingStone');
+  function update(){
+    if(closed || !active || !recognized)return;
+    const now=performance.now();
+    if(!stone){lastFrame=now;ui('waitingStone');return}
+    elapsed=Math.min(duration,elapsed+Math.min(100,Math.max(0,now-lastFrame)));
+    lastFrame=now;
+    const t=elapsed/duration;
+    stone.parent.position.y=-(height+.01)*(1-t*t*(3-2*t));
+    anchor.visible=true;
+    ui(t===1?'placed':'rise');
   }
-  xr.XrController.configure({scale:'absolute',enableWorldPoints:true,disableWorldTracking:false});
-  const modules=[xr.GlTextureRenderer.pipelineModule(),xr.Threejs.pipelineModule(),xr.XrController.pipelineModule()];
-
-  modules.push({name:'monolito',onStart:init,onUpdate:update,onException:error=>{console.warn('Seguimiento:',String(error));if(!closed)ui('error')},onCameraStatusChange:({status})=>{if(status==='failed'&&!closed)ui('error')}});
-  function stop(){
-    if(closed)return;closed=true;
-    window.removeEventListener('resize',resize);
-    try{xr.stop()}finally{
-      xr.removeCameraPipelineModules(modules.map(m=>m.name));
-      anchor?.removeFromParent();resources.forEach(r=>r.dispose());canvas.hidden=true;
-    }
-  }
+  xr.XrController.configure({disableWorldTracking:true,imageTargetData:[target]});
+  const modules=[xr.GlTextureRenderer.pipelineModule(),xr.Threejs.pipelineModule(),xr.XrController.pipelineModule(),
+    xr.CanvasScreenshot.pipelineModule(),{
+      name:'monolito',onStart:start,onUpdate:update,
+      listeners:[
+        {event:'reality.imagefound',process:observed},
+        {event:'reality.imageupdated',process:observed},
+        {event:'reality.imagelost',process:lost}
+      ],
+      onException:error=>{console.warn('Seguimiento:',String(error));if(!closed)ui('error')},
+      onCameraStatusChange:({status})=>{if(status==='failed'&&!closed)ui('error')}
+    }];
   function resize(){
     const ratio=Math.min(devicePixelRatio,1.5,1440/Math.max(innerWidth,innerHeight));
     canvas.width=Math.round(innerWidth*ratio);
     canvas.height=Math.round(innerHeight*ratio);
   }
+  function stop(){
+    if(closed)return;closed=true;
+    window.removeEventListener('resize',resize);
+    try{xr.stop()}finally{
+      xr.removeCameraPipelineModules(modules.map(m=>m.name));
+      anchor.removeFromParent();lightRig?.removeFromParent();
+      resources.forEach(mat=>mat.dispose());canvas.hidden=true;
+    }
+  }
+  async function photo(){
+    if(!recognized || elapsed<duration)throw new Error('Encuadra la señal');
+    const jpeg=await xr.CanvasScreenshot.takeScreenshot();
+    if(closed || !recognized)throw new Error('Vuelve a encuadrar la señal');
+    return 'data:image/jpeg;base64,'+jpeg;
+  }
   canvas.hidden=false;resize();window.addEventListener('resize',resize);
   xr.addCameraPipelineModules(modules);
-  try {
+  try{
     const run=xr.run({canvas,allowedDevices:xr.XrConfig.device().MOBILE,cameraConfig:{direction:xr.XrConfig.camera().BACK}});
-    if(run?.catch)run.catch(error=>{console.warn('Sesión:',String(error));if(!closed)ui('error')});
-  } catch(e){stop();throw e}
-  return {stop,reset,setStone};
+    run?.catch?.(()=>{if(!closed)ui('error')});
+  }catch(error){stop();throw error}
+  return {stop,setStone,photo};
 }

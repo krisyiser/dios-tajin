@@ -1,0 +1,14 @@
+{
+  "name": "tajin-foto-v1",
+  "type": "PLANAR",
+  "imagePath": "image-targets/tajin-foto-v1_luminance.png",
+  "properties": {
+    "left": 0,
+    "top": 0,
+    "width": 960,
+    "height": 1280,
+    "isRotated": false,
+    "originalWidth": 960,
+    "originalHeight": 1280
+  }
+}

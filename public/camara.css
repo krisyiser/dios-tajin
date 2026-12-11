@@ -26,3 +26,9 @@ button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #d8f
 @media(max-height:460px){header{padding-top:.4rem}footer{padding-bottom:.5rem}.guide{padding:.5rem .8rem}}
 
 #timing{font-size:.86rem;padding:.4rem .7rem;border-radius:.5rem;background:#14211ef0;color:#e4f1e8;text-align:center}
+
+#photoDialog{color:#f6f5ea;background:#172724;border:1px solid #728078;border-radius:1rem;max-width:min(94vw,36rem);padding:1rem}
+#photoDialog::backdrop{background:#050908cc}
+#photoDialog img{display:block;width:100%;max-height:60dvh;object-fit:contain}
+#photoDialog div{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+#photoDialog button,#downloadPhoto{border-radius:2rem;padding:.7rem 1.1rem;background:#d5eedb;color:#10291d;font-weight:600}
