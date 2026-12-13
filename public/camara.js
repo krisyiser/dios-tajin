@@ -181,7 +181,7 @@ action.onclick=()=>{
   if(phase==='motion'){enableMotion();return}
   if(phase==='placed'){takePhoto();return}
   if(phase==='objectError'){object.removeAttribute('src');openObject();return}
-  openCamera();
+  if(['cameraDenied','noCamera','error'].includes(phase))openCamera();
 };
 window.addEventListener('pagehide',()=>leave(photoDialog.open));
 window.addEventListener('pageshow',e=>{if(e.persisted&&!photoDialog.open)(mode==='objeto'?openObject:openCamera)()});

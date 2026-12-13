@@ -137,7 +137,7 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     freshPose=false;
     if(!recognized && !worldPoseValid){
       // Brief image dropouts do not flash or advance an unanchored animation.
-      if(anchor.visible && now-lastSeen<=IMAGE_HOLD_MS){ui('hold');lastFrame=now;return}
+      if(anchor.visible && now-lastSeen<=IMAGE_HOLD_MS){ui(elapsed===duration?'placed':'hold');lastFrame=now;return}
       anchor.visible=false;lastFrame=now;ui('lost');return;
     }
     if(!stone){lastFrame=now;ui('waitingStone');return}
@@ -175,7 +175,7 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     }
   }
   async function photo(){
-    if((!recognized && !worldPoseValid) || !anchor.visible || elapsed<duration)throw new Error('Encuadra la señal');
+    if(!anchor.visible || elapsed<duration || (!recognized && !worldPoseValid && performance.now()-lastSeen>IMAGE_HOLD_MS))throw new Error('Encuadra la señal');
     const jpeg=await xr.CanvasScreenshot.takeScreenshot();
     if(closed)throw new Error('La cámara se ha cerrado');
     return 'data:image/jpeg;base64,'+jpeg;
