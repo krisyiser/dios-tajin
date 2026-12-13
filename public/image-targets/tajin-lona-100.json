@@ -1,0 +1,14 @@
+{
+  "name": "tajin-lona-100",
+  "type": "PLANAR",
+  "imagePath": "image-targets/tajin-lona-100_luminance.png",
+  "properties": {
+    "left": 0,
+    "top": 0,
+    "width": 1080,
+    "height": 1440,
+    "isRotated": false,
+    "originalWidth": 1080,
+    "originalHeight": 1440
+  }
+}

@@ -4,12 +4,14 @@ const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.p
 let revision=0, mode, stream, world, phase, watchdog;
 const guidance={
   opening:['Abriendo la cámara','Permite el acceso a la cámara trasera.'],
-  loading:['Busca la señal «Apunta aquí»','Encuadra la hoja completa en el piso.'],
-  scan:['Apunta a la señal del piso','Incluye en la imagen el borde, la cruz y la flecha de la hoja.'],
-  waitingStone:['Señal reconocida','Mantén la hoja a la vista mientras carga el monolito.'],
+  loading:['Busca el círculo del piso','Encuádralo desde donde tomarás la foto.'],
+  motion:['Mantén el monolito en su lugar','Activa el movimiento para mantener la pieza al levantar el celular.','Continuar'],
+  hold:['Mantén el encuadre','Buscando de nuevo el círculo de la lona.'],
+  scan:['Apunta al círculo de la lona','Encuadra el círculo completo desde tu lugar para la foto.'],
+  waitingStone:['Señal reconocida','Mantén el círculo a la vista mientras carga el monolito.'],
   rise:['El monolito está emergiendo','Mantén la cámara apuntando a la señal.'],
-  placed:['Listo para la foto','Incluye la señal en el encuadre y coloca a la persona junto al monolito.','Tomar foto'],
-  lost:['Vuelve a encuadrar la señal','Al reconocerla, el monolito reaparecerá en la cruz.'],
+  placed:['Listo para la foto','Coloca a la persona junto al monolito y encuadra la foto.','Tomar foto'],
+  lost:['Vuelve a encuadrar el círculo','Apunta de nuevo a la lona desde donde estás. La pieza volverá al centro.'],
   cameraDenied:['Permite el acceso a la cámara','Habilita la cámara en los permisos de este sitio y vuelve a intentarlo.','Reintentar'],
   noCamera:['Cámara no disponible','Abre el enlace en el navegador de tu celular o toca Objeto para explorar la pieza.','Reintentar'],
   error:['No se pudo iniciar la realidad aumentada','Prueba en Safari o Chrome desde tu celular. También puedes tocar Objeto.','Reintentar'],
@@ -63,6 +65,17 @@ $('light').onchange=e=>{
   if(e.target.value)object.setAttribute('environment-image',e.target.value);
   else object.removeAttribute('environment-image');
 };
+const motionAPIs=[window.DeviceMotionEvent,window.DeviceOrientationEvent].filter(api=>typeof api?.requestPermission==='function');
+let motionEnabled=motionAPIs.length?null:('DeviceMotionEvent' in window);
+async function enableMotion(){
+  const token=revision;
+  action.disabled=true;
+  try{
+    const permissions=await Promise.all(motionAPIs.map(api=>api.requestPermission()));
+    motionEnabled=permissions.every(permission=>permission==='granted');
+  }catch{motionEnabled=false}
+  if(token===revision){action.disabled=false;await track(token)}
+}
 let preparation;
 function prepareTracking(){
   if(!preparation){
@@ -90,6 +103,7 @@ function timer(){
   };
 }
 async function track(token){
+  const useWorld=motionEnabled===true;
   const mark=timer();
   show('loading');
   try{
@@ -103,12 +117,16 @@ async function track(token){
       if(token!==revision)return;
       clearTimeout(watchdog);
       if(state==='error'){
-        queueMicrotask(()=>{if(token===revision){leave();show('error')}});return;
+        queueMicrotask(()=>{
+          if(token!==revision)return;
+          leave();
+          if(useWorld){motionEnabled=false;void openCamera()}else show('error');
+        });return;
       }
       preview.hidden=true;show(state);
     };
     watchdog=setTimeout(()=>onState('error'),35000);
-    const session=module.startWorld(xr,canvas,target,onState,mark);
+    const session=module.startWorld(xr,canvas,target,onState,mark,useWorld);
     world=session;
     const stone=await module.loadStone();
     if(token===revision)session.setStone(stone);
@@ -126,9 +144,12 @@ async function openCamera(){
   try{
     const capture=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
     if(token!==revision){capture.getTracks().forEach(t=>t.stop());return}
+    // Start fetching the model while permissions and image tracking are prepared.
+    void import('./mundo.js').then(module=>module.loadStone()).catch(()=>{});
     stream=capture;preview.srcObject=capture;preview.hidden=false;
     await preview.play().catch(()=>{});
     if(token!==revision)return;
+    if(motionEnabled===null){show('motion');return}
     await track(token);
   }catch(e){
     if(token===revision){leave();show(e.name==='NotAllowedError'?'cameraDenied':'noCamera')}
@@ -157,6 +178,7 @@ async function takePhoto(){
 $('bc').onclick=()=>{if(mode!=='camara')openCamera()};
 $('bo').onclick=()=>{if(mode!=='objeto')openObject()};
 action.onclick=()=>{
+  if(phase==='motion'){enableMotion();return}
   if(phase==='placed'){takePhoto();return}
   if(phase==='objectError'){object.removeAttribute('src');openObject();return}
   openCamera();
