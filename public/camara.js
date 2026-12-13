@@ -6,7 +6,7 @@ const guidance={
   opening:['Abriendo la cámara','Permite el acceso a la cámara trasera.'],
   loading:['Busca el círculo del piso','Encuádralo desde donde tomarás la foto.'],
   motion:['Mantén el monolito en su lugar','Activa el movimiento para mantener la pieza al levantar el celular.','Continuar'],
-  hold:['Mantén el encuadre','Buscando de nuevo el círculo de la lona.'],
+  steady:['Mantén el celular quieto','Estamos fijando la base en el centro del círculo.'],
   scan:['Apunta al círculo de la lona','Encuadra el círculo completo desde tu lugar para la foto.'],
   waitingStone:['Señal reconocida','Mantén el círculo a la vista mientras carga el monolito.'],
   rise:['El monolito está emergiendo','Mantén la cámara apuntando a la señal.'],
@@ -26,7 +26,7 @@ function show(state){
   const [title,hint,label]=guidance[state];
   $('title').textContent=title;$('hint').textContent=hint;
   action.hidden=!label;action.textContent=label||'';
-  $('reticle').hidden=!['scan','lost'].includes(state);
+  $('reticle').hidden=!['scan','steady','lost'].includes(state);
   document.body.dataset.phase=state;
 }
 function releasePreview(){

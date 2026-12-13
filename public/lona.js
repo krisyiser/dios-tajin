@@ -24,13 +24,28 @@ export function bannerPose(corners, camera, viewport, videoSize){
   b.multiplyScalar(depths.x);c.multiplyScalar(depths.y);d.multiplyScalar(depths.z);
   const right=b.clone().sub(a).add(c).sub(d).multiplyScalar(.5);
   const up=a.clone().sub(d).add(b).sub(c).multiplyScalar(.5);
-  const width=right.length(),height=up.length();
-  if(Math.abs(width/height-1)>.25)return;
-  const metric=2*SIDE/(width+height);
-  const position=a.clone().add(b).add(c).add(d).multiplyScalar(metric/4);
-  if(!Number.isFinite(position.z) || position.z>-.15 || position.z<-10)return;
-  right.normalize();up.normalize();
-  if(Math.abs(right.dot(up))>.22)return;
+  const position=a.clone().add(b).add(c).add(d).multiplyScalar(.25);
+  const view=position.clone().normalize();
+  // Depth from the four corners alone amplifies pixel rounding at a distance.
+  // Fit equal, perpendicular edges in the plane tangent to the viewing ray.
+  // The longer principal axis of their projection retains the true side length.
+  const depthX=right.dot(view),depthY=up.dot(view);
+  right.addScaledVector(view,-depthX);
+  up.addScaledVector(view,-depthY);
+  const xx=right.lengthSq(),yy=up.lengthSq(),xy=right.dot(up);
+  const sideSquared=(xx+yy+Math.hypot(xx-yy,2*xy))/2;
+  if(!Number.isFinite(sideSquared) || sideSquared<=0)return;
+  const metric=SIDE/Math.sqrt(sideSquared);
+  position.multiplyScalar(metric);
+  if(position.z>-.15 || position.z<-10)return;
+  // The two possible tilts mirror one another. Use the measured perspective
+  // only to choose the sign, and recover the magnitude from the square.
+  let dx=Math.sqrt(Math.max(0,sideSquared-xx));
+  let dy=Math.sqrt(Math.max(0,sideSquared-yy));
+  if(xy>0)dy=-dy;
+  if(dx*depthX+dy*depthY<0){dx=-dx;dy=-dy}
+  right.addScaledVector(view,dx).normalize();
+  up.addScaledVector(view,dy).normalize();
   const normal=new THREE.Vector3().crossVectors(right,up).normalize();
   up.crossVectors(normal,right);
   const rotation=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,up,normal));

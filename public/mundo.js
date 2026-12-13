@@ -31,7 +31,19 @@ export function loadEngine() {
 
 const TARGET = 'tajin-lona-100';
 const PRINT_HEIGHT = 1; // The centered tracking crop spans the full metre of the banner.
-const IMAGE_HOLD_MS = 450;
+const IMAGE_HOLD_MS = 850;
+const WORLD_UP = new THREE.Vector3(0,1,0);
+const X_AXIS = new THREE.Vector3(1,0,0);
+
+// A flat banner determines heading. Gravity determines what is vertical.
+function upright(rotation){
+  const right=X_AXIS.clone().applyQuaternion(rotation);
+  right.y=0;
+  if(right.lengthSq()<.25)return null;
+  right.normalize();
+  const top=WORLD_UP.clone().cross(right);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,top,WORLD_UP));
+}
 export async function loadTarget(){
   const response=await fetch('./image-targets/tajin-lona-100.json');
   if(!response.ok)throw new Error('No se pudo cargar la señal');
@@ -51,10 +63,11 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
   const normal=new THREE.Vector3();
   const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?180:2400;
   const resources=new Set();
-  let closed=false, active=false, recognized=false, seen=false, lastFrame=0;
+  let closed=false, active=false, lastFrame=0;
   const scanBanner=makeBannerScanner();
-  let video=null, camera=null, lastTag=-Infinity, nativeVisible=false;
-  let lastSeen=-Infinity, worldPoseValid=false, freshPose=false;
+  let video=null, camera=null, pendingImage=null;
+  let source=null, lastSeen=-Infinity, locked=false, limitedSince=null;
+  let calibration=null, lastNormal=false, ready=false;
   let elapsed=0, height=0, stone=null, lightRig=null;
   function setStone(source){
     if(closed || stone)return;
@@ -77,30 +90,85 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     lift.position.y=-height-.01;
     mark('modelo');
   }
-  function applyPose(detail){
-    if(closed || detail.name!==TARGET)return;
-    const {position:p,rotation:q,scaledHeight,scale}=detail;
-    const unitsPerMeter=scaledHeight*scale/PRINT_HEIGHT;
-    if(!p || !q || ![p.x,p.y,p.z,q.x,q.y,q.z,q.w,unitsPerMeter].every(Number.isFinite) || unitsPerMeter<=0)return;
-    // All geometry, including the base, shares this one uniform metric transform.
-    anchor.position.copy(p);
-    anchor.quaternion.copy(q).normalize();
-    anchor.scale.setScalar(unitsPerMeter);
-    normal.set(0,0,1).applyQuaternion(anchor.quaternion);
-    floor.setFromNormalAndCoplanarPoint(normal,anchor.position);
-    lastSeen=performance.now(); freshPose=true;
-    if(!anchor.visible)lastFrame=lastSeen;
-    recognized=true;seen=true;mark('marca');
-  }
   function observed({detail}){
-    if(detail.name!==TARGET)return;
-    nativeVisible=true;
-    if(performance.now()-lastTag>250)applyPose(detail);
+    if(closed || locked || detail.name!==TARGET)return;
+    const {position,rotation,scaledHeight,scale}=detail;
+    if(!position || !rotation)return;
+    pendingImage={
+      position:new THREE.Vector3().copy(position),
+      rotation:new THREE.Quaternion().copy(rotation),
+      scale:scaledHeight*scale/PRINT_HEIGHT
+    };
   }
   function lost({detail}){
-    if(closed || detail.name!==TARGET)return;
-    nativeVisible=false;
-    if(performance.now()-lastTag>250)recognized=false;
+    if(detail.name===TARGET)pendingImage=null;
+  }
+  function updateFloor(){
+    normal.set(0,0,1).applyQuaternion(anchor.quaternion);
+    floor.setFromNormalAndCoplanarPoint(normal,anchor.position);
+  }
+  function place(pose){
+    anchor.position.copy(pose.position);
+    anchor.quaternion.copy(pose.rotation);
+    anchor.scale.setScalar(pose.scale);
+    updateFloor();
+  }
+  function measure(pose,kind,now,spatial){
+    const {position,rotation,scale}=pose;
+    if(![position.x,position.y,position.z,rotation.x,rotation.y,rotation.z,rotation.w,scale].every(Number.isFinite)
+        || scale<=0 || rotation.lengthSq()<.01)return;
+    rotation.normalize();
+    if(worldTracking){
+      const vertical=upright(rotation);
+      if(!vertical)return;
+      pose.rotation=vertical;
+    }
+    // Keep one detector for the whole run of consistent observations.
+    if(kind!==source && now-lastSeen<IMAGE_HOLD_MS)return;
+    const gap=now-lastSeen;
+    if(gap>IMAGE_HOLD_MS){
+      ready=false;
+      anchor.visible=false;
+      calibration=null;
+    }
+    // A single bad contour must not tip or teleport an already visible stone.
+    // Persistent changes get a new calibration after the short hold expires.
+    if(ready && !spatial && (anchor.quaternion.angleTo(pose.rotation)>.45 ||
+        anchor.position.distanceTo(position)>.48*scale ||
+        Math.abs(scale/anchor.scale.x-1)>.2))return;
+    source=kind;
+    lastSeen=now;
+    mark('marca');
+    if(!ready || spatial){
+      const restart=!calibration ||
+        calibration.position.distanceTo(position)>.23*scale ||
+        calibration.rotation.angleTo(pose.rotation)>.32 ||
+        Math.abs(calibration.scale/scale-1)>.12;
+      if(restart){
+        calibration={...pose,count:1,start:now};
+        return;
+      }
+      calibration.count++;
+      const weight=1/calibration.count;
+      calibration.position.lerp(position,weight);
+      calibration.rotation.slerp(pose.rotation,weight);
+      calibration.scale+=(scale-calibration.scale)*weight;
+      if(calibration.count<3 || now-calibration.start<180)return;
+      place(calibration);
+      ready=true;locked=spatial;
+      calibration=null;
+      lastFrame=now;
+      return;
+    }
+    // With only image tracking the phone can still move. Smooth small
+    // corrections, but follow a deliberate change of viewpoint promptly.
+    const distance=anchor.position.distanceTo(position)/scale;
+    const angle=anchor.quaternion.angleTo(pose.rotation);
+    const weight=1-Math.exp(-Math.min(gap,150)/(distance>.08?65:220));
+    if(distance>.01)anchor.position.lerp(position,weight);
+    if(angle>.035)anchor.quaternion.slerp(pose.rotation,weight*(1-.035/angle));
+    if(Math.abs(scale/anchor.scale.x-1)>.02)anchor.scale.setScalar(anchor.scale.x+(scale-anchor.scale.x)*weight);
+    updateFloor();
   }
   function start(){
     if(closed)return;
@@ -118,27 +186,35 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
   function update({processCpuResult}={}){
     if(closed || !active)return;
     const now=performance.now();
-    if(video && camera){
-      const pose=scanBanner(video,camera,canvas,now);
-      if(pose){
-        if(worldPoseValid && now-lastTag<350 && anchor.visible){
-          const weight=1-Math.exp(-(now-lastTag)/120);
-          pose.position.lerp(anchor.position,1-weight);
-          pose.rotation.slerp(anchor.quaternion,1-weight);
-        }
-        lastTag=now;
-        applyPose({...pose,name:TARGET,scaledHeight:1,scale:1});
-      }else if(!nativeVisible && now-lastTag>250)recognized=false;
+    const spatial=worldTracking && processCpuResult?.reality?.trackingStatus==='NORMAL';
+    if(spatial)limitedSince=null;
+    else if(locked){
+      limitedSince??=now;
+      if(now-limitedSince>IMAGE_HOLD_MS){
+        locked=false;
+        ready=false;
+        anchor.visible=false;
+        source=null;
+        lastSeen=-Infinity;
+        limitedSince=null;
+        ui('lost');
+      }
     }
-    if(!seen)return;
-    const normalTracking=worldTracking && processCpuResult?.reality?.trackingStatus==='NORMAL';
-    if(!normalTracking)worldPoseValid=false;
-    else if(freshPose)worldPoseValid=true;
-    freshPose=false;
-    if(!recognized && !worldPoseValid){
-      // Brief image dropouts do not flash or advance an unanchored animation.
-      if(anchor.visible && now-lastSeen<=IMAGE_HOLD_MS){ui(elapsed===duration?'placed':'hold');lastFrame=now;return}
-      anchor.visible=false;lastFrame=now;ui('lost');return;
+    if(!locked){
+      if(lastNormal!==spatial)calibration=null;
+      lastNormal=spatial;
+      const image=pendingImage;
+      pendingImage=null;
+      const tag=video && camera && (source!=='image' || now-lastSeen>=IMAGE_HOLD_MS)
+        ?scanBanner(video,camera,canvas,now):null;
+      if(tag)measure({...tag,scale:1},'tag',now,spatial);
+      else if(image)measure(image,'image',now,spatial);
+      if(now-lastSeen>IMAGE_HOLD_MS){
+        if(source)ui('lost');
+        ready=false;anchor.visible=false;calibration=null;source=null;
+        return;
+      }
+      if(!ready){ui('steady');return}
     }
     if(!stone){lastFrame=now;ui('waitingStone');return}
     elapsed=Math.min(duration,elapsed+Math.min(100,Math.max(0,now-lastFrame)));
@@ -148,7 +224,7 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     anchor.visible=true;
     ui(t===1?'placed':'rise');
   }
-  xr.XrController.configure({scale:'absolute',disableWorldTracking:!worldTracking,imageTargetData:[target]});
+  xr.XrController.configure({scale:worldTracking?'absolute':'responsive',disableWorldTracking:!worldTracking,imageTargetData:[target]});
   const modules=[xr.GlTextureRenderer.pipelineModule(),xr.Threejs.pipelineModule(),xr.XrController.pipelineModule(),
     xr.CanvasScreenshot.pipelineModule(),{
       name:'monolito',onAttach:args=>{video=args.video},onStart:start,onUpdate:update,
@@ -175,7 +251,7 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     }
   }
   async function photo(){
-    if(!anchor.visible || elapsed<duration || (!recognized && !worldPoseValid && performance.now()-lastSeen>IMAGE_HOLD_MS))throw new Error('Encuadra la señal');
+    if(!anchor.visible || elapsed<duration || (!locked && performance.now()-lastSeen>IMAGE_HOLD_MS))throw new Error('Encuadra la señal');
     const jpeg=await xr.CanvasScreenshot.takeScreenshot();
     if(closed)throw new Error('La cámara se ha cerrado');
     return 'data:image/jpeg;base64,'+jpeg;
