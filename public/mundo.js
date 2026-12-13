@@ -66,8 +66,8 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
   let closed=false, active=false, lastFrame=0;
   const scanBanner=makeBannerScanner();
   let video=null, camera=null, pendingImage=null;
-  let source=null, lastSeen=-Infinity, locked=false, limitedSince=null;
-  let calibration=null, lastNormal=false, ready=false;
+  let source=null, lastSeen=-Infinity;
+  let calibration=null, ready=false;
   let elapsed=0, height=0, stone=null, lightRig=null;
   function setStone(source){
     if(closed || stone)return;
@@ -90,8 +90,23 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     lift.position.y=-height-.01;
     mark('modelo');
   }
+  // Once calibrated, only the XR camera changes the view of this world point.
+  // LIMITED can still supply orientation while the floor is out of frame.
+  function anchored(){
+    return worldTracking && ready;
+  }
+  function reposition(){
+    if(closed || !anchored())return;
+    ready=false;
+    source=null;
+    calibration=null;
+    pendingImage=null;
+    lastSeen=-Infinity;
+    anchor.visible=false;
+    ui('scan');
+  }
   function observed({detail}){
-    if(closed || locked || detail.name!==TARGET)return;
+    if(closed || anchored() || detail.name!==TARGET)return;
     const {position,rotation,scaledHeight,scale}=detail;
     if(!position || !rotation)return;
     pendingImage={
@@ -113,7 +128,7 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     anchor.scale.setScalar(pose.scale);
     updateFloor();
   }
-  function measure(pose,kind,now,spatial){
+  function measure(pose,kind,now){
     const {position,rotation,scale}=pose;
     if(![position.x,position.y,position.z,rotation.x,rotation.y,rotation.z,rotation.w,scale].every(Number.isFinite)
         || scale<=0 || rotation.lengthSq()<.01)return;
@@ -133,13 +148,13 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     }
     // A single bad contour must not tip or teleport an already visible stone.
     // Persistent changes get a new calibration after the short hold expires.
-    if(ready && !spatial && (anchor.quaternion.angleTo(pose.rotation)>.45 ||
+    if(ready && (anchor.quaternion.angleTo(pose.rotation)>.45 ||
         anchor.position.distanceTo(position)>.48*scale ||
         Math.abs(scale/anchor.scale.x-1)>.2))return;
     source=kind;
     lastSeen=now;
     mark('marca');
-    if(!ready || spatial){
+    if(!ready){
       const restart=!calibration ||
         calibration.position.distanceTo(position)>.23*scale ||
         calibration.rotation.angleTo(pose.rotation)>.32 ||
@@ -155,7 +170,7 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
       calibration.scale+=(scale-calibration.scale)*weight;
       if(calibration.count<3 || now-calibration.start<180)return;
       place(calibration);
-      ready=true;locked=spatial;
+      ready=true;
       calibration=null;
       lastFrame=now;
       return;
@@ -183,32 +198,16 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     scene.add(lightRig);
     active=true;mark('inicio');ui('scan');
   }
-  function update({processCpuResult}={}){
+  function update(){
     if(closed || !active)return;
     const now=performance.now();
-    const spatial=worldTracking && processCpuResult?.reality?.trackingStatus==='NORMAL';
-    if(spatial)limitedSince=null;
-    else if(locked){
-      limitedSince??=now;
-      if(now-limitedSince>IMAGE_HOLD_MS){
-        locked=false;
-        ready=false;
-        anchor.visible=false;
-        source=null;
-        lastSeen=-Infinity;
-        limitedSince=null;
-        ui('lost');
-      }
-    }
-    if(!locked){
-      if(lastNormal!==spatial)calibration=null;
-      lastNormal=spatial;
+    if(!anchored()){
       const image=pendingImage;
       pendingImage=null;
       const tag=video && camera && (source!=='image' || now-lastSeen>=IMAGE_HOLD_MS)
         ?scanBanner(video,camera,canvas,now):null;
-      if(tag)measure({...tag,scale:1},'tag',now,spatial);
-      else if(image)measure(image,'image',now,spatial);
+      if(tag)measure({...tag,scale:1},'tag',now);
+      else if(image)measure(image,'image',now);
       if(now-lastSeen>IMAGE_HOLD_MS){
         if(source)ui('lost');
         ready=false;anchor.visible=false;calibration=null;source=null;
@@ -251,7 +250,7 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     }
   }
   async function photo(){
-    if(!anchor.visible || elapsed<duration || (!locked && performance.now()-lastSeen>IMAGE_HOLD_MS))throw new Error('Encuadra la señal');
+    if(!anchor.visible || elapsed<duration || (!anchored() && performance.now()-lastSeen>IMAGE_HOLD_MS))throw new Error('Encuadra la señal');
     const jpeg=await xr.CanvasScreenshot.takeScreenshot();
     if(closed)throw new Error('La cámara se ha cerrado');
     return 'data:image/jpeg;base64,'+jpeg;
@@ -262,5 +261,5 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     const run=xr.run({canvas,allowedDevices:xr.XrConfig.device().MOBILE,cameraConfig:{direction:xr.XrConfig.camera().BACK}});
     run?.catch?.(()=>{if(!closed)ui('error')});
   }catch(error){stop();throw error}
-  return {stop,setStone,photo};
+  return {stop,setStone,photo,reposition};
 }
