@@ -17,7 +17,7 @@ export function loadEngine() {
       clearTimeout(timeout);
       window.removeEventListener('xrloaded', ready);
       if (ok) resolve(window.XR8);
-      else {script.remove(); engine = null; reject(new Error('Motor de cÃ¡mara sin cargar'))}
+      else {script.remove(); engine = null; reject(new Error('Motor de cámara sin cargar'))}
     }
     function ready() {finish(true)}
     window.addEventListener('xrloaded', ready, {once:true});
@@ -34,7 +34,7 @@ const PRINT_HEIGHT = 1; // The centered tracking crop spans the full metre of th
 const IMAGE_HOLD_MS = 450;
 export async function loadTarget(){
   const response=await fetch('./image-targets/tajin-lona-100.json');
-  if(!response.ok)throw new Error('No se pudo cargar la seÃ±al');
+  if(!response.ok)throw new Error('No se pudo cargar la señal');
   return response.json();
 }
 
@@ -175,9 +175,9 @@ export function startWorld(xr, canvas, target, ui, mark = () => {}, worldTrackin
     }
   }
   async function photo(){
-    if((!recognized && !worldPoseValid) || !anchor.visible || elapsed<duration)throw new Error('Encuadra la seÃ±al');
+    if((!recognized && !worldPoseValid) || !anchor.visible || elapsed<duration)throw new Error('Encuadra la señal');
     const jpeg=await xr.CanvasScreenshot.takeScreenshot();
-    if(closed || (!recognized && !worldPoseValid))throw new Error('Vuelve a encuadrar la seÃ±al');
+    if(closed)throw new Error('La cámara se ha cerrado');
     return 'data:image/jpeg;base64,'+jpeg;
   }
   canvas.hidden=false;resize();window.addEventListener('resize',resize);

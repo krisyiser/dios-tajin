@@ -1094,11 +1094,30 @@ AR.Detector.prototype.findMarkers = function (imageSrc, candidates, warpSize) {
   for (i = 0; i < len; ++i) {
     candidate = candidates[i];
 
-    CV.warp(imageSrc, this.homography, candidate, warpSize);
-
-    CV.threshold(this.homography, this.homography, CV.otsu(this.homography));
-
-    marker = this.getMarker(this.homography, candidate);
+    // Sample inside each printed cell. The outside edge becomes less than a
+    // pixel wide at shallow viewing angles and must not bias the bit decision.
+    var map = CV.square2quad(candidate);
+    var cells = this.homography, side = this.dictionary.markSize;
+    cells.width = cells.height = side;
+    cells.data.length = side * side;
+    for (var row = 0; row < side; row++) {
+      for (var col = 0; col < side; col++) {
+        var sum = 0;
+        for (var dy of [0.32, 0.68]) for (var dx of [0.32, 0.68]) {
+          var u = (col+dx)/side, v = (row+dy)/side;
+          var z = map[6]*u + map[7]*v + 1;
+          var x = Math.round((map[0]*u + map[1]*v + map[2])/z);
+          var y = Math.round((map[3]*u + map[4]*v + map[5])/z);
+          sum += imageSrc.data[y*imageSrc.width+x];
+        }
+        cells.data[row*side+col] = sum/4;
+      }
+    }
+    var lo = Math.min.apply(null,cells.data), hi = Math.max.apply(null,cells.data);
+    if (hi-lo<35) continue;
+    var mid = (lo+hi)/2;
+    for (var cell=0;cell<cells.data.length;cell++) cells.data[cell]=cells.data[cell]>mid?255:0;
+    marker = this.getMarker(cells, candidate);
     if (marker) {
       markers.push(marker);
     }
