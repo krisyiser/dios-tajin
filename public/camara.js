@@ -8,9 +8,9 @@ const guidance={
   opening:['Abriendo la cámara','Permite el acceso a la cámara trasera.'],
   loading:['Busca el cuadrado negro del piso','Encuádralo desde donde tomarás la foto.'],
   motion:['Mantén el monolito en su lugar','Activa el movimiento para mantener la pieza al levantar el celular.','Continuar'],
-  steady:['Mantén el celular quieto','Estamos fijando la base en el centro del círculo.'],
-  scan:['Apunta al cuadrado negro','Incluye las cuatro esquinas del cuadrado desde tu lugar para la foto.'],
-  waitingStone:['Señal reconocida','Mantén la lona a la vista mientras carga el monolito.'],
+  steady:['Mantén el celular quieto','Estamos comprobando la posición de la marca.'],
+  scan:['Apunta al cuadrado negro','Encuadra las cuatro esquinas hasta que la mira se ponga verde.'],
+  waitingStone:['Marca reconocida','Cargando el monolito. Mantén la lona a la vista.'],
   rise:['El monolito está emergiendo','Mantén la cámara apuntando a la señal.'],
   placed:['Monolito fijo','Levanta el celular desde tu lugar para encuadrar.','Tomar foto'],
   imageOnly:['Mantén la lona a la vista','Para sacar la lona del encuadre, permite el acceso al movimiento y vuelve a abrir la cámara.','Tomar foto'],
@@ -23,7 +23,21 @@ const guidance={
   desktop:['Explora la pieza','Arrastra para girarla. Abre el enlace en tu celular para verla en tu espacio.'],
   objectError:['No se pudo cargar la pieza','Comprueba la conexión y vuelve a intentarlo.','Reintentar']
 };
-function show(state){
+const reticle=$('reticle');
+function show(state,point){
+  const searching=state==='scan'||state==='lost';
+  const checking=state==='steady';
+  const confirmed=point && (state==='waitingStone'||state==='rise'||state==='placed'||state==='imageOnly');
+  const visible=!!(searching||checking||confirmed);
+  if(reticle.hidden===visible)reticle.hidden=!visible;
+  if(!reticle.hidden){
+    const signal=confirmed?'locked':checking?'checking':'search';
+    if(reticle.dataset.signal!==signal || (checking && point)){
+      reticle.dataset.signal=signal;
+      reticle.style.left=point ? (point.x*100)+'%' : '50%';
+      reticle.style.top=point ? (point.y*100)+'%' : '50%';
+    }
+  }
   if(state===phase)return;
   phase=state;
   const [title,hint,label]=guidance[state];
@@ -31,7 +45,6 @@ function show(state){
   $('actions').hidden=!label;
   action.hidden=!label;action.textContent=label||'';
   $('reposition').hidden=state!=='placed';
-  $('reticle').hidden=!['scan','steady','lost'].includes(state);
   document.body.dataset.phase=state;
 }
 function releasePreview(){
@@ -84,6 +97,13 @@ async function enableMotion(){
 let preparation;
 function prepareTracking(){
   if(!preparation){
+    // Start both engine requests before geometry can occupy the connection.
+    for(const [file,rel] of [['xr.js','preload'],['xr-slam.js','modulepreload']]){
+      const link=document.createElement('link');
+      link.rel=rel;link.as='script';link.fetchPriority='high';
+      link.href='./vendor/xr/'+file;
+      document.head.append(link);
+    }
     preparation=import('./mundo.js').then(async module=>{
       const xr=await module.loadEngine();
       return {module,xr};
@@ -97,7 +117,7 @@ const measure=new URLSearchParams(location.search).get('prueba')==='1';
 function timer(){
   if(!measure)return ()=>{};
   const start=performance.now();
-  const labels={inicio:'Motor',marca:'Marca',modelo:'Modelo'};
+  const labels={inicio:'Motor',marca:'Marca',inicioCarga:'Cima',modelo:'Completo'};
   const times=new Map();
   timingPanel.hidden=false;
   timingPanel.textContent='Medición iniciada tras los permisos';
@@ -118,7 +138,7 @@ async function track(token){
     // Release the preview camera before the tracking engine opens it on iOS.
     await new Promise(resolve=>setTimeout(resolve,300));
     if(token!==revision)return;
-    const onState=state=>{
+    const onState=(state,point)=>{
       if(token!==revision)return;
       clearTimeout(watchdog);
       if(state==='error'){
@@ -129,13 +149,12 @@ async function track(token){
         });return;
       }
       preview.hidden=true;
-      show(state==='placed' && !useWorld?'imageOnly':state);
+      show(state==='placed' && !useWorld?'imageOnly':state,point);
     };
     watchdog=setTimeout(()=>onState('error'),35000);
     const session=module.startWorld(xr,canvas,onState,mark,useWorld);
     world=session;
-    const stone=await module.loadStone();
-    if(token===revision)session.setStone(stone);
+    await module.loadStone(session.setStone);
   }catch(error){
     console.warn('Preparación RA:',String(error));
     if(token===revision){leave();show('error')}

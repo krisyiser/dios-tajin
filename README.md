@@ -17,6 +17,12 @@ Descomprime el ZIP y arrastra la carpeta `public` a [Netlify Drop](https://app.n
 
 Para revisar el proyecto en una computadora con Python, ejecuta `python -m http.server 8000 --directory public` desde esta carpeta y abre [el visor local](http://localhost:8000/?modo=objeto).
 
+## Carga del modelo
+
+La cámara descarga primero la parte superior y las texturas originales. Cada tramo se mantiene bajo el plano del suelo hasta que sus datos están completos. Los bloques de `public/bloques/` se almacenan en caché por contenido. El modo Objeto usa los mismos bytes y se conserva el GLB como respaldo.
+
+Si se actualiza el GLB con la misma estructura, ejecuta `python tools/pack.py` y publica los bloques y los archivos generados juntos. Con Node 20.19 o posterior, ejecuta `node tests/piedra.mjs` y `node tests/lona.mjs` para comprobar la reconstrucción sin pérdida y la identificación de ambas lonas.
+
 ## Prueba con el celular
 
 1. [Descarga la lona de suelo](https://diostajin.netlify.app/marca-de-suelo.pdf). El PDF vectorial está a tamaño real. Pide corte final de 100 × 100 cm, impresión al 100 % y acabado mate. El círculo centrado mide 100 cm de diámetro y toca los cuatro bordes. El patrón central mide 63 cm de lado. También puedes [imprimir la guía y las 20 hojas carta](https://diostajin.netlify.app/marca-de-suelo-carta.pdf) al 100 % y unirlas por el reverso. La primera versión con el cuadrado de 43,4 cm sigue funcionando. Usa una sola lona a la vez.
@@ -27,6 +33,6 @@ Para revisar el proyecto en una computadora con Python, ejecuta `python -m http.
 
 El modelo con la base mide aproximadamente 1,13 m en la escena calibrada. Cambiar el tamaño de impresión cambia la escala física representada. La distancia y la altura del teléfono determinan cómo se ve la pieza en la foto.
 
-Para comparar Safari y Brave abre [la prueba con tiempos](https://diostajin.netlify.app/?prueba=1). «Motor» registra el inicio del seguimiento, «Marca» el primer reconocimiento y «Modelo» la carga de la pieza. Los tiempos se cuentan desde la activación tras el permiso de cámara.
+Para comparar Safari y Brave abre [la prueba con tiempos](https://diostajin.netlify.app/?prueba=1). «Motor» registra el inicio del seguimiento, «Marca» la primera lectura exacta, «Cima» la disponibilidad del primer tramo y «Completo» la de toda la pieza. La mira blanca pasa a ámbar al reconocer el código y a verde con una palomita al confirmar la posición. Los tiempos se cuentan desde la activación tras el permiso de cámara.
 
 Los créditos fotográficos están en `public/creditos.html`. Las licencias de Three.js, del detector js-aruco2 y del motor de seguimiento se incluyen en `public/vendor/`.

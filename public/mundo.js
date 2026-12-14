@@ -1,17 +1,41 @@
 import * as THREE from 'three';
 import {makeBannerScanner} from './lona.js';
 
-import {modelBytes} from './piedra.js';
+import {modelView} from './piedra.js';
+import {layout,binaryOffset} from './tramos.js';
 
 let asset, engine;
-export function loadStone() {
-  if(!asset){
-    asset=Promise.all([import('./vendor/three/examples/jsm/loaders/GLTFLoader.js'),modelBytes()])
-      .then(([{GLTFLoader},bytes])=>new GLTFLoader().parseAsync(bytes,''))
-      .then(gltf=>gltf.scene)
-      .catch(error=>{asset=null;throw error});
+const order=[3,2,1,0,4];
+const tops=order.map(index=>{
+  const position=layout.meshes[index].primitives[0].attributes.POSITION;
+  return layout.accessors[position].max[1];
+});
+async function stoneParser(){
+  const {GLTFLoader}=await import('./vendor/three/examples/jsm/loaders/GLTFLoader.js');
+  const loader=new GLTFLoader();
+  loader.register(()=>({
+    name:'TajinBlocks',
+    loadBufferView(index){
+      const view=layout.bufferViews[index];
+      return modelView(binaryOffset+view.byteOffset,view.byteLength);
+    }
+  }));
+  const gltf=await loader.parseAsync(JSON.stringify(layout),'');
+  return gltf.parser;
+}
+export async function loadStone(onPart){
+  if(!asset)asset=stoneParser();
+  const current=asset;
+  try{
+    const parser=await current;
+    for(const [i,index] of order.entries()){
+      const mesh=await parser.getDependency('mesh',index);
+      onPart?.(mesh,tops[0],tops[i+1]??0);
+    }
+  }catch(error){
+    if(current===asset)asset=null;
+    throw error;
   }
-  return asset;
 }
 export function loadEngine() {
   if (engine) return engine;
@@ -67,27 +91,31 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
   let video=null, camera=null;
   let source=null, lastSeen=-Infinity;
   let calibration=null, ready=false;
-  let elapsed=0, height=0, stone=null, lightRig=null;
-  function setStone(source){
-    if(closed || stone)return;
-    stone=source.clone(true);
-    const materials=new Map();
-    stone.traverse(o=>{
-      if(!o.isMesh)return;
-      if(!materials.has(o.material)){
-        const mat=o.material.clone();
-        mat.clippingPlanes=[floor];
-        materials.set(o.material,mat);resources.add(mat);
-      }
-      o.material=materials.get(o.material);
-    });
-    const bounds=new THREE.Box3().setFromObject(stone);
-    height=bounds.max.y-bounds.min.y;
-    stone.position.y-=bounds.min.y;
-    const lift=new THREE.Group();
-    lift.add(stone);mount.add(lift);
-    lift.position.y=-height-.01;
-    mark('modelo');
+  let aim=null, confirmedAt=-Infinity;
+  let elapsed=0, height=0, limit=0, lightRig=null;
+  const lift=new THREE.Group();
+  const materials=new Map();
+  mount.add(lift);
+  function setStone(source,fullHeight,nextTop){
+    if(closed)return;
+    const mesh=source.clone();
+    if(!materials.has(mesh.material)){
+      const mat=mesh.material.clone();
+      mat.clippingPlanes=[floor];
+      materials.set(mesh.material,mat);resources.add(mat);
+    }
+    mesh.material=materials.get(mesh.material);
+    lift.add(mesh);
+    height=fullHeight;
+    // The scanned strips overlap. Cap the lift below the highest vertex of
+    // the next missing strip, so incomplete geometry never clears the floor.
+    const fraction=1-(nextTop+.003)/(height+.01);
+    limit=nextTop ? duration*(.5-Math.sin(Math.asin(1-2*fraction)/3)) : duration;
+    if(lift.children.length===1){
+      lift.position.y=-height-.01;
+      mark('inicioCarga');
+    }
+    if(!nextTop)mark('modelo');
   }
   // Once calibrated, only the XR camera changes the view of this world point.
   // LIMITED can still supply orientation while the floor is out of frame.
@@ -140,6 +168,7 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
       calibration.position.distanceTo(position)>.23 ||
       calibration.rotation.angleTo(pose.rotation)>.32);
     if(restart && !pose.exact)return;
+    aim=pose.aim;
     source=id;
     lastSeen=now;
     mark('marca');
@@ -155,6 +184,7 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
       if(calibration.count<3 || now-calibration.start<180)return;
       place(calibration);
       ready=true;
+      confirmedAt=now;
       calibration=null;
       lastFrame=now;
       return;
@@ -192,15 +222,25 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
         ready=false;anchor.visible=false;calibration=null;source=null;
         return;
       }
-      if(!ready){ui('steady');return}
+      if(!ready){
+        if(now-lastSeen>350)ui('scan');
+        else ui('steady',aim);
+        return;
+      }
     }
-    if(!stone){lastFrame=now;ui('waitingStone');return}
-    elapsed=Math.min(duration,elapsed+Math.min(100,Math.max(0,now-lastFrame)));
+    // Flash the confirmation once per calibration. Never leave a marker
+    // stuck to the screen when the visitor moves the phone for the photo.
+    const confirmed=now-confirmedAt<1050 ? aim : null;
+    if(!height){lastFrame=now;ui('waitingStone',confirmed);return}
+    // Ease towards the safe limit on a slow link, then resume smoothly.
+    const dt=Math.min(100,Math.max(0,now-lastFrame));
+    const step=limit===duration ? dt : (limit-elapsed)*(1-Math.exp(-dt/1350));
+    elapsed=Math.min(limit,elapsed+Math.min(dt,step));
     lastFrame=now;
     const t=elapsed/duration;
-    stone.parent.position.y=-(height+.01)*(1-t*t*(3-2*t));
+    lift.position.y=-(height+.01)*(1-t*t*(3-2*t));
     anchor.visible=true;
-    ui(t===1?'placed':'rise');
+    ui(t===1?'placed':'rise',confirmed);
   }
   xr.XrController.configure({scale:worldTracking?'absolute':'responsive',disableWorldTracking:!worldTracking});
   const modules=[xr.GlTextureRenderer.pipelineModule(),xr.Threejs.pipelineModule(),xr.XrController.pipelineModule(),

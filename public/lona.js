@@ -30,6 +30,12 @@ export function bannerPose(corners, camera, viewport, videoSize, id=0){
   const right=b.clone().sub(a).add(c).sub(d).multiplyScalar(.5);
   const up=a.clone().sub(d).add(b).sub(c).multiplyScalar(.5);
   const position=a.clone().add(b).add(c).add(d).multiplyScalar(.25);
+  // Project the tag centre before applying the offset of the original print.
+  // Normalized coordinates match the same cover crop as the displayed video.
+  const centre=position.clone().applyMatrix4(camera.projectionMatrix);
+  const aim={x:(1+centre.x)/2,y:(1-centre.y)/2};
+  // The phone may capture a wider image than the visitor actually sees.
+  if(aim.x<0 || aim.x>1 || aim.y<0 || aim.y>1)return;
   const view=position.clone().normalize();
   // Depth from the four corners alone amplifies pixel rounding at a distance.
   // Fit equal, perpendicular edges in the plane tangent to the viewing ray.
@@ -58,7 +64,7 @@ export function bannerPose(corners, camera, viewport, videoSize, id=0){
   camera.updateMatrixWorld();
   position.applyMatrix4(camera.matrixWorld);
   rotation.premultiply(camera.getWorldQuaternion(new THREE.Quaternion()));
-  return {position,rotation};
+  return {position,rotation,aim};
 }
 
 export function makeBannerScanner(){
