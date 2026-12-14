@@ -12,7 +12,8 @@ const guidance={
   scan:['Apunta al cuadrado negro','Encuadra las cuatro esquinas hasta que la mira se ponga verde.'],
   waitingStone:['Marca reconocida','Cargando el monolito. Mantén la lona a la vista.'],
   rise:['El monolito está emergiendo','Mantén la cámara apuntando a la señal.'],
-  placed:['Monolito fijo','Levanta el celular desde tu lugar para encuadrar.','Tomar foto'],
+  placed:['Marca a la vista','Puedes levantar el celular desde tu lugar.','Tomar foto'],
+  framing:['Sin lectura de la marca','Si cambias de lugar, vuelve a apuntar al cuadrado.','Tomar foto'],
   imageOnly:['Mantén la lona a la vista','Para sacar la lona del encuadre, permite el acceso al movimiento y vuelve a abrir la cámara.','Tomar foto'],
   lost:['Encuadra el cuadrado completo','Apunta de nuevo a la lona desde donde estás. La pieza volverá al centro.'],
   cameraDenied:['Permite el acceso a la cámara','Habilita la cámara en los permisos de este sitio y vuelve a intentarlo.','Reintentar'],
@@ -44,7 +45,7 @@ function show(state,point){
   $('title').textContent=title;$('hint').textContent=hint;
   $('actions').hidden=!label;
   action.hidden=!label;action.textContent=label||'';
-  $('reposition').hidden=state!=='placed';
+  $('reposition').hidden=state!=='placed' && state!=='framing';
   document.body.dataset.phase=state;
 }
 function releasePreview(){
@@ -152,7 +153,7 @@ async function track(token){
       show(state==='placed' && !useWorld?'imageOnly':state,point);
     };
     watchdog=setTimeout(()=>onState('error'),35000);
-    const session=module.startWorld(xr,canvas,onState,mark,useWorld);
+    const session=module.startWorld(xr,canvas,onState,mark,useWorld,diameter);
     world=session;
     await module.loadStone(session.setStone);
   }catch(error){
@@ -161,6 +162,7 @@ async function track(token){
   }
 }
 async function openCamera(){
+  if($('tableTest').open)return;
   const token=switchMode('camara');show('opening');
   if(!mobile){show('noCamera');return}
   if(!navigator.mediaDevices?.getUserMedia){show('noCamera');return}
@@ -188,7 +190,7 @@ function closePhoto(){
 }
 $('closePhoto').onclick=closePhoto;
 photoDialog.addEventListener('close',()=>{
-  if(mode==='camara' && !world && !document.hidden && ['placed','imageOnly','lost'].includes(phase))openCamera();
+  if(mode==='camara' && !world && !document.hidden && ['placed','framing','imageOnly','lost'].includes(phase))openCamera();
 });
 async function takePhoto(){
   const token=revision;
@@ -204,11 +206,11 @@ async function takePhoto(){
 $('bc').onclick=()=>{if(mode!=='camara')openCamera()};
 $('bo').onclick=()=>{if(mode!=='objeto')openObject()};
 $('reposition').onclick=()=>{
-  if(phase==='placed' && !action.disabled)world?.reposition();
+  if((phase==='placed'||phase==='framing') && !action.disabled)world?.reposition();
 };
 action.onclick=()=>{
   if(phase==='motion'){enableMotion();return}
-  if(phase==='placed'||phase==='imageOnly'){takePhoto();return}
+  if(phase==='placed'||phase==='framing'||phase==='imageOnly'){takePhoto();return}
   if(phase==='objectError'){object.removeAttribute('src');openObject();return}
   if(['cameraDenied','noCamera','error'].includes(phase))openCamera();
 };
@@ -220,5 +222,14 @@ document.addEventListener('visibilitychange',()=>{
   if(photoDialog.open)return;
   if(!['cameraDenied','noCamera','error'].includes(phase))openCamera();
 });
-if(new URLSearchParams(location.search).get('modo')==='objeto'||!mobile)openObject();
-else openCamera();
+let diameter=1;
+const options=new URLSearchParams(location.search);
+if(options.get('modo')==='objeto'||!mobile)openObject();
+else if(options.get('mesa')==='1'){
+  const dialog=$('tableTest');
+  dialog.onclose=()=>{
+    if(dialog.returnValue==='use')diameter=$('diameter').valueAsNumber/100;
+    openCamera();
+  };
+  dialog.showModal();
+}else openCamera();

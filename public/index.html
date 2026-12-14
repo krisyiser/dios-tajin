@@ -37,6 +37,16 @@
     <div id="lights" hidden><label for="light">Luz</label><select id="light"><option value="">Ambiente</option><option value="./rasante-1.hdr">Rasante de un lado</option><option value="./rasante-2.hdr">Rasante del lado opuesto</option></select><a href="./creditos.html">Créditos</a></div>
   </footer>
 </main>
+<dialog id="tableTest" aria-labelledby="tableTitle">
+  <form method="dialog">
+    <h2 id="tableTitle">Prueba en mesa</h2>
+    <p>Coloca la pantalla o el papel en horizontal. Mide el círculo de borde a borde, pasando por el centro.</p>
+    <label for="diameter">Diámetro del círculo en cm</label>
+    <input id="diameter" name="diameter" type="number" inputmode="decimal" min="2" max="100" step="any" required placeholder="Ej. 11.5">
+    <button class="control" value="use">Usar esta medida</button>
+    <button value="full" formnovalidate>Usar lona de 1 m</button>
+  </form>
+</dialog>
 <dialog id="photoDialog" aria-label="Foto con el Dios Tajín">
   <img id="photoImage" alt="Tu foto con el monolito">
   <p>Guarda la foto o mantén pulsada la imagen.</p>

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {makeBannerScanner} from './lona.js';
+import {makePositionFilter} from './seguimiento.js';
 
 import {modelView} from './piedra.js';
 import {layout,binaryOffset} from './tramos.js';
@@ -73,8 +74,9 @@ function upright(rotation){
   const top=WORLD_UP.clone().cross(right);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,top,WORLD_UP));
 }
-export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = false) {
+export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = false, diameter = 1) {
   const anchor=new THREE.Group();
+  anchor.scale.setScalar(diameter);
   const mount=new THREE.Group();
   // Target axes: +Y points to the printed top, +Z comes out of the paper.
   // Stone: +Y is up, -X is the face. Rotate the face toward the printed bottom.
@@ -87,7 +89,30 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
   const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?180:2400;
   const resources=new Set();
   let closed=false, active=false, lastFrame=0;
-  const scanBanner=makeBannerScanner();
+  const scanBanner=makeBannerScanner(diameter);
+  const filter=makePositionFilter();
+  const eye=new THREE.Vector3(), delta=new THREE.Vector3();
+  let previousEye=null, reliable=false;
+  // A sudden XR relocalization can reset yaw as well as translation. Only
+  // bridge this short reset if the phone itself has stayed at the same angle.
+  const sight=new THREE.Vector3(), viewRotation=new THREE.Quaternion();
+  const angles=new THREE.Euler(), device=new THREE.Quaternion(), reference=new THREE.Quaternion();
+  const lastRotation=new THREE.Quaternion();
+  let haveAngles=false, sampledAngles=false, resetUntil=-Infinity;
+  function orientation({alpha,beta,gamma}){
+    if(![alpha,beta,gamma].every(Number.isFinite)){haveAngles=false;return}
+    const rad=Math.PI/180;
+    device.setFromEuler(angles.set(beta*rad,alpha*rad,-gamma*rad,'YXZ'));
+    haveAngles=true;
+  }
+  if(worldTracking)window.addEventListener('deviceorientation',orientation);
+  function rememberSight(point){
+    sampledAngles=haveAngles;
+    resetUntil=-Infinity;
+    camera.getWorldQuaternion(lastRotation);
+    reference.copy(device);
+    sight.subVectors(point,eye).applyQuaternion(viewRotation.copy(lastRotation).invert());
+  }
   let video=null, camera=null;
   let source=null, lastSeen=-Infinity;
   let calibration=null, ready=false;
@@ -117,14 +142,15 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     }
     if(!nextTop)mark('modelo');
   }
-  // Once calibrated, only the XR camera changes the view of this world point.
-  // LIMITED can still supply orientation while the floor is out of frame.
+  // Keep the last corrected world position when the banner leaves the view.
   function anchored(){
     return worldTracking && ready;
   }
   function reposition(){
     if(closed || !anchored())return;
     ready=false;
+    filter.reset();
+    resetUntil=-Infinity;
     source=null;
     calibration=null;
     lastSeen=-Infinity;
@@ -144,6 +170,16 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     const {position,rotation,id}=pose;
     if(![position.x,position.y,position.z,rotation.x,rotation.y,rotation.z,rotation.w].every(Number.isFinite)
         || rotation.lengthSq()<.01)return;
+    if(anchored()){
+      // Only the same print, decoded exactly from the raw camera feed, can
+      // correct drift. Never change heading or scale, or restart the rise.
+      if(id!==source || !pose.exact)return;
+      if(filter.observe(anchor.position,eye,position,now)){
+        lastSeen=now;
+        rememberSight(position);
+      }
+      return;
+    }
     rotation.normalize();
     if(worldTracking){
       const vertical=upright(rotation);
@@ -161,11 +197,11 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     // A single bad contour must not tip or teleport an already visible stone.
     // Persistent changes get a new calibration after the short hold expires.
     if(ready && (anchor.quaternion.angleTo(pose.rotation)>.45 ||
-        anchor.position.distanceTo(position)>.48))return;
+        anchor.position.distanceTo(position)>.48*diameter))return;
     // Admit a new location only after one exact 25-bit read. Subsequent
     // consistent frames may have a single noisy cell (e.g. a paper seam).
     const restart=!ready && (!calibration ||
-      calibration.position.distanceTo(position)>.23 ||
+      calibration.position.distanceTo(position)>.23*diameter ||
       calibration.rotation.angleTo(pose.rotation)>.32);
     if(restart && !pose.exact)return;
     aim=pose.aim;
@@ -183,6 +219,7 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
       calibration.rotation.slerp(pose.rotation,weight);
       if(calibration.count<3 || now-calibration.start<180)return;
       place(calibration);
+      if(worldTracking)rememberSight(anchor.position);
       ready=true;
       confirmedAt=now;
       calibration=null;
@@ -191,7 +228,7 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     }
     // With only image tracking the phone can still move. Smooth small
     // corrections, but follow a deliberate change of viewpoint promptly.
-    const distance=anchor.position.distanceTo(position);
+    const distance=anchor.position.distanceTo(position)/diameter;
     const angle=anchor.quaternion.angleTo(pose.rotation);
     const weight=1-Math.exp(-Math.min(gap,150)/(distance>.08?65:220));
     if(distance>.01)anchor.position.lerp(position,weight);
@@ -211,12 +248,47 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     scene.add(lightRig);
     active=true;mark('inicio');ui('scan');
   }
-  function update(){
+  function compensateOrigin(status,now){
+    if(!worldTracking || !camera)return;
+    camera.getWorldPosition(eye);
+    const valid=status==='NORMAL';
+    if(previousEye && source!==null){
+      delta.subVectors(eye,previousEye);
+      // During LIMITED, the engine can reset its position (including the
+      // origin) without the phone moving. Preserve viewing rotation and use
+      // the observed print for translation until two normal frames agree.
+      if(!valid || !reliable || delta.length()>.20){
+        if(ready){
+          if(delta.length()>.035 && now-lastSeen<450)resetUntil=now+220;
+          // Some browsers supply orientation just once while stationary.
+          // In that case bridge only small view changes during the reset.
+          camera.getWorldQuaternion(viewRotation);
+          const steady=sampledAngles && haveAngles
+            ? reference.angleTo(device)<.018 : lastRotation.angleTo(viewRotation)<.105;
+          if(now<resetUntil && steady){
+            anchor.position.copy(sight).applyQuaternion(viewRotation).add(eye);
+            filter.reset();
+          }else{
+            anchor.position.add(delta);
+            filter.translate(delta);
+          }
+          updateFloor();
+        }else if(calibration)calibration.position.add(delta);
+      }
+    }
+    reliable=valid;
+    if(!previousEye)previousEye=eye.clone();
+    else previousEye.copy(eye);
+  }
+  function update({processCpuResult}={}){
     if(closed || !active)return;
     const now=performance.now();
-    if(!anchored()){
-      const tag=video && camera && scanBanner(video,camera,canvas,now);
-      if(tag)measure(tag,now);
+    compensateOrigin(processCpuResult?.reality?.trackingStatus,now);
+    const tag=video && camera && scanBanner(video,camera,canvas,now);
+    if(tag)measure(tag,now);
+    if(anchored()){
+      if(filter.step(anchor.position,now))updateFloor();
+    }else{
       if(now-lastSeen>IMAGE_HOLD_MS){
         if(source!==null)ui('lost');
         ready=false;anchor.visible=false;calibration=null;source=null;
@@ -240,7 +312,8 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     const t=elapsed/duration;
     lift.position.y=-(height+.01)*(1-t*t*(3-2*t));
     anchor.visible=true;
-    ui(t===1?'placed':'rise',confirmed);
+    const unverified=anchored() && now-lastSeen>IMAGE_HOLD_MS;
+    ui(t<1?'rise':unverified?'framing':'placed',confirmed);
   }
   xr.XrController.configure({scale:worldTracking?'absolute':'responsive',disableWorldTracking:!worldTracking});
   const modules=[xr.GlTextureRenderer.pipelineModule(),xr.Threejs.pipelineModule(),xr.XrController.pipelineModule(),
@@ -257,6 +330,7 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
   function stop(){
     if(closed)return;closed=true;
     window.removeEventListener('resize',resize);
+    window.removeEventListener('deviceorientation',orientation);
     try{xr.stop()}finally{
       xr.removeCameraPipelineModules(modules.map(m=>m.name));
       anchor.removeFromParent();lightRig?.removeFromParent();

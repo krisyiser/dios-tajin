@@ -8,7 +8,7 @@ const PRINTS = [
   {side:.630, center:new THREE.Vector3()}
 ];
 
-export function bannerPose(corners, camera, viewport, videoSize, id=0){
+export function bannerPose(corners, camera, viewport, videoSize, id=0, diameter=1){
   const print=PRINTS[id];
   if(!print)return;
   // Match the centered cover crop used by the engine to display the camera feed.
@@ -46,9 +46,9 @@ export function bannerPose(corners, camera, viewport, videoSize, id=0){
   const xx=right.lengthSq(),yy=up.lengthSq(),xy=right.dot(up);
   const sideSquared=(xx+yy+Math.hypot(xx-yy,2*xy))/2;
   if(!Number.isFinite(sideSquared) || sideSquared<=0)return;
-  const metric=print.side/Math.sqrt(sideSquared);
+  const metric=diameter*print.side/Math.sqrt(sideSquared);
   position.multiplyScalar(metric);
-  if(position.z>-.15 || position.z<-10)return;
+  if(position.z>-.15*diameter || position.z<-10*diameter)return;
   // The two possible tilts mirror one another. Use the measured perspective
   // only to choose the sign, and recover the magnitude from the square.
   let dx=Math.sqrt(Math.max(0,sideSquared-xx));
@@ -60,14 +60,14 @@ export function bannerPose(corners, camera, viewport, videoSize, id=0){
   const normal=new THREE.Vector3().crossVectors(right,up).normalize();
   up.crossVectors(normal,right);
   const rotation=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,up,normal));
-  position.add(print.center.clone().applyQuaternion(rotation));
+  position.add(print.center.clone().multiplyScalar(diameter).applyQuaternion(rotation));
   camera.updateMatrixWorld();
   position.applyMatrix4(camera.matrixWorld);
   rotation.premultiply(camera.getWorldQuaternion(new THREE.Quaternion()));
   return {position,rotation,aim};
 }
 
-export function makeBannerScanner(){
+export function makeBannerScanner(diameter=1){
   const detector=new Detector({dictionaryName:'TAJIN'});
   const buffer=document.createElement('canvas');
   const ctx=buffer.getContext('2d',{willReadFrequently:true});
@@ -83,7 +83,7 @@ export function makeBannerScanner(){
     const tags=detector.detect(ctx.getImageData(0,0,width,height));
     if(tags.length!==1)return;
     const {corners,id,hammingDistance}=tags[0];
-    const pose=bannerPose(corners,camera,viewport,buffer,id);
+    const pose=bannerPose(corners,camera,viewport,buffer,id,diameter);
     if(pose)return {...pose,id,exact:hammingDistance===0};
   };
 }
