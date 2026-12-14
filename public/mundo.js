@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {makeBannerScanner} from './lona.js';
 import {makePositionFilter} from './seguimiento.js';
+import {makeWalkLock} from './recorrido.js';
 
 import {modelView} from './piedra.js';
 import {layout,binaryOffset} from './tramos.js';
@@ -91,6 +92,8 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
   let closed=false, active=false, lastFrame=0;
   const scanBanner=makeBannerScanner(diameter);
   const filter=makePositionFilter();
+  const walk=makeWalkLock(diameter);
+  let recoverId=null;
   const eye=new THREE.Vector3(), delta=new THREE.Vector3();
   let previousEye=null, reliable=false;
   // A sudden XR relocalization can reset yaw as well as translation. Only
@@ -146,8 +149,9 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
   function anchored(){
     return worldTracking && ready;
   }
-  function reposition(){
-    if(closed || !anchored())return;
+  function clearPlacement(recover){
+    recoverId=recover ? source : null;
+    walk.reset();
     ready=false;
     filter.reset();
     resetUntil=-Infinity;
@@ -155,7 +159,10 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     calibration=null;
     lastSeen=-Infinity;
     anchor.visible=false;
-    ui('scan');
+    ui(recover?'recover':'scan');
+  }
+  function reposition(){
+    if(!closed && anchored())clearPlacement(false);
   }
   function updateFloor(){
     normal.set(0,0,1).applyQuaternion(anchor.quaternion);
@@ -170,10 +177,18 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     const {position,rotation,id}=pose;
     if(![position.x,position.y,position.z,rotation.x,rotation.y,rotation.z,rotation.w].every(Number.isFinite)
         || rotation.lengthSq()<.01)return;
+    if(recoverId!==null && (id!==recoverId || !pose.exact))return;
     if(anchored()){
       // Only the same print, decoded exactly from the raw camera feed, can
       // correct drift. Never change heading or scale, or restart the rise.
       if(id!==source || !pose.exact)return;
+      const decision=walk.observe(position,eye,anchor.position,now);
+      if(decision==='recover'){clearPlacement(true);return}
+      if(decision==='locked'){
+        filter.reset();
+        mark('recorrido');
+      }
+      if(walk.locked){lastSeen=now;return}
       if(filter.observe(anchor.position,eye,position,now)){
         lastSeen=now;
         rememberSight(position);
@@ -219,6 +234,7 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
       calibration.rotation.slerp(pose.rotation,weight);
       if(calibration.count<3 || now-calibration.start<180)return;
       place(calibration);
+      recoverId=null;
       if(worldTracking)rememberSight(anchor.position);
       ready=true;
       confirmedAt=now;
@@ -249,8 +265,6 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     active=true;mark('inicio');ui('scan');
   }
   function compensateOrigin(status,now){
-    if(!worldTracking || !camera)return;
-    camera.getWorldPosition(eye);
     const valid=status==='NORMAL';
     if(previousEye && source!==null){
       delta.subVectors(eye,previousEye);
@@ -283,19 +297,35 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
   function update({processCpuResult}={}){
     if(closed || !active)return;
     const now=performance.now();
-    compensateOrigin(processCpuResult?.reality?.trackingStatus,now);
+    if(worldTracking && camera){
+      camera.getWorldPosition(eye);
+      const reality=processCpuResult?.reality;
+      const status=reality?.trackingReason==='INITIALIZING' ? 'LIMITED' : reality?.trackingStatus;
+      mark('entorno',status);
+      const state=walk.frame(status,eye,now);
+      if(state==='recover'){clearPlacement(true);return}
+      if(state==='uncertain'){
+        anchor.visible=false;
+        ui('uncertain');
+        return;
+      }
+      // Once verified, only the camera moves. No translation compensation,
+      // smoothing or camera-relative fallback is allowed during a walk.
+      if(!walk.locked)compensateOrigin(status,now);
+    }
     const tag=video && camera && scanBanner(video,camera,canvas,now);
     if(tag)measure(tag,now);
     if(anchored()){
-      if(filter.step(anchor.position,now))updateFloor();
+      if(!walk.locked && filter.step(anchor.position,now))updateFloor();
     }else{
       if(now-lastSeen>IMAGE_HOLD_MS){
-        if(source!==null)ui('lost');
+        if(recoverId!==null)ui('recover');
+        else if(source!==null)ui('lost');
         ready=false;anchor.visible=false;calibration=null;source=null;
         return;
       }
       if(!ready){
-        if(now-lastSeen>350)ui('scan');
+        if(now-lastSeen>350)ui(recoverId!==null?'recover':'scan');
         else ui('steady',aim);
         return;
       }
@@ -313,7 +343,7 @@ export function startWorld(xr, canvas, ui, mark = () => {}, worldTracking = fals
     lift.position.y=-(height+.01)*(1-t*t*(3-2*t));
     anchor.visible=true;
     const unverified=anchored() && now-lastSeen>IMAGE_HOLD_MS;
-    ui(t<1?'rise':unverified?'framing':'placed',confirmed);
+    ui(t<1?'rise':walk.locked?'walking':unverified?'framing':'placed',confirmed);
   }
   xr.XrController.configure({scale:worldTracking?'absolute':'responsive',disableWorldTracking:!worldTracking});
   const modules=[xr.GlTextureRenderer.pipelineModule(),xr.Threejs.pipelineModule(),xr.XrController.pipelineModule(),

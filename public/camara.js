@@ -12,8 +12,11 @@ const guidance={
   scan:['Apunta al cuadrado negro','Encuadra las cuatro esquinas hasta que la mira se ponga verde.'],
   waitingStone:['Marca reconocida','Cargando el monolito. Mantén la lona a la vista.'],
   rise:['El monolito está emergiendo','Mantén la cámara apuntando a la señal.'],
-  placed:['Marca a la vista','Puedes levantar el celular desde tu lugar.','Tomar foto'],
-  framing:['Sin lectura de la marca','Si cambias de lugar, vuelve a apuntar al cuadrado.','Tomar foto'],
+  placed:['Foto lista','Para rodear la pieza, mueve el celular despacio hacia un lado sin perder el cuadrado.','Tomar foto'],
+  walking:['Recorrido listo','Puedes rodear la pieza aunque el cuadrado salga de la imagen.','Tomar foto'],
+  uncertain:['Pausa un momento','Comprobando la posición del celular.'],
+  recover:['Recupera la posición','Vuelve a encuadrar el mismo cuadrado para retomar el recorrido.'],
+  framing:['Foto desde tu lugar','Para caminar, encuadra el cuadrado y espera a ver «Recorrido listo».','Tomar foto'],
   imageOnly:['Mantén la lona a la vista','Para sacar la lona del encuadre, permite el acceso al movimiento y vuelve a abrir la cámara.','Tomar foto'],
   lost:['Encuadra el cuadrado completo','Apunta de nuevo a la lona desde donde estás. La pieza volverá al centro.'],
   cameraDenied:['Permite el acceso a la cámara','Habilita la cámara en los permisos de este sitio y vuelve a intentarlo.','Reintentar'],
@@ -25,10 +28,11 @@ const guidance={
   objectError:['No se pudo cargar la pieza','Comprueba la conexión y vuelve a intentarlo.','Reintentar']
 };
 const reticle=$('reticle');
+const canReposition=state=>['placed','framing','walking'].includes(state);
 function show(state,point){
-  const searching=state==='scan'||state==='lost';
+  const searching=state==='scan'||state==='lost'||state==='recover';
   const checking=state==='steady';
-  const confirmed=point && (state==='waitingStone'||state==='rise'||state==='placed'||state==='imageOnly');
+  const confirmed=point && (state==='waitingStone'||state==='rise'||state==='placed'||state==='walking'||state==='imageOnly');
   const visible=!!(searching||checking||confirmed);
   if(reticle.hidden===visible)reticle.hidden=!visible;
   if(!reticle.hidden){
@@ -45,7 +49,7 @@ function show(state,point){
   $('title').textContent=title;$('hint').textContent=hint;
   $('actions').hidden=!label;
   action.hidden=!label;action.textContent=label||'';
-  $('reposition').hidden=state!=='placed' && state!=='framing';
+  $('reposition').hidden=!canReposition(state);
   document.body.dataset.phase=state;
 }
 function releasePreview(){
@@ -118,14 +122,21 @@ const measure=new URLSearchParams(location.search).get('prueba')==='1';
 function timer(){
   if(!measure)return ()=>{};
   const start=performance.now();
-  const labels={inicio:'Motor',marca:'Marca',inicioCarga:'Cima',modelo:'Completo'};
+  const labels={inicio:'Motor',marca:'Marca',inicioCarga:'Cima',modelo:'Completo',recorrido:'Recorrido'};
   const times=new Map();
   timingPanel.hidden=false;
   timingPanel.textContent='Medición iniciada tras los permisos';
-  return key=>{
-    if(times.has(key))return;
-    times.set(key,((performance.now()-start)/1000).toFixed(1)+' s');
-    timingPanel.textContent=Object.entries(labels).map(([k,label])=>label+' '+(times.get(k)??'…')).join(' · ');
+  let tracking='sin datos';
+  return (key,status)=>{
+    if(key==='entorno'){
+      const next=status==='NORMAL'?'normal':'limitado';
+      if(next===tracking)return;
+      tracking=next;
+    }else{
+      if(times.has(key))return;
+      times.set(key,((performance.now()-start)/1000).toFixed(1)+' s');
+    }
+    timingPanel.textContent='Entorno '+tracking+' · '+Object.entries(labels).map(([k,label])=>label+' '+(times.get(k)??'…')).join(' · ');
   };
 }
 async function track(token){
@@ -190,7 +201,7 @@ function closePhoto(){
 }
 $('closePhoto').onclick=closePhoto;
 photoDialog.addEventListener('close',()=>{
-  if(mode==='camara' && !world && !document.hidden && ['placed','framing','imageOnly','lost'].includes(phase))openCamera();
+  if(mode==='camara' && !world && !document.hidden && ['placed','framing','walking','imageOnly','lost','recover','uncertain'].includes(phase))openCamera();
 });
 async function takePhoto(){
   const token=revision;
@@ -200,17 +211,17 @@ async function takePhoto(){
     if(token!==revision)return;
     photoImage.src=url;$('downloadPhoto').href=url;photoDialog.showModal();
   }catch{
-    if(token===revision && phase!=='lost')$('hint').textContent='No se pudo guardar la captura. Vuelve a tomar la foto.';
+    if(token===revision && (canReposition(phase)||phase==='imageOnly'))$('hint').textContent='No se pudo guardar la captura. Vuelve a tomar la foto.';
   }finally{if(token===revision)action.disabled=false}
 }
 $('bc').onclick=()=>{if(mode!=='camara')openCamera()};
 $('bo').onclick=()=>{if(mode!=='objeto')openObject()};
 $('reposition').onclick=()=>{
-  if((phase==='placed'||phase==='framing') && !action.disabled)world?.reposition();
+  if(canReposition(phase) && !action.disabled)world?.reposition();
 };
 action.onclick=()=>{
   if(phase==='motion'){enableMotion();return}
-  if(phase==='placed'||phase==='framing'||phase==='imageOnly'){takePhoto();return}
+  if(canReposition(phase)||phase==='imageOnly'){takePhoto();return}
   if(phase==='objectError'){object.removeAttribute('src');openObject();return}
   if(['cameraDenied','noCamera','error'].includes(phase))openCamera();
 };

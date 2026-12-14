@@ -20,8 +20,8 @@ footer{bottom:0;display:grid;grid-template-columns:minmax(0,1fr);justify-items:c
 .guide h2{font-size:1.04rem;line-height:1.25;margin:0 0 .18rem}.guide p{font-size:.94rem;color:#d1dcd2;margin:0}.indicator{flex:none;margin-top:.42rem;width:.55rem;height:.55rem;border-radius:1rem;background:#a4d3b1}
 #actions{display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap}
 @media(min-height:520px){
-  body:is([data-phase="placed"],[data-phase="framing"]) .guide{position:fixed;top:calc(env(safe-area-inset-top) + 5rem);left:50%;transform:translateX(-50%);max-width:calc(100vw - 2rem);padding:.6rem .9rem}
-  body:is([data-phase="placed"],[data-phase="framing"]) .guide p{font-size:.86rem}
+  body:is([data-phase="placed"],[data-phase="framing"],[data-phase="walking"]) .guide{position:fixed;top:calc(env(safe-area-inset-top) + 5rem);left:50%;transform:translateX(-50%);max-width:calc(100vw - 2rem);padding:.6rem .9rem}
+  body:is([data-phase="placed"],[data-phase="framing"],[data-phase="walking"]) .guide p{font-size:.86rem}
 }
 #reposition{background:#14211ef0;color:#e4f1e8}
 .control,#lights{pointer-events:auto}.control{padding:.7rem 1.15rem;font-weight:650;border-radius:2rem}#lights{display:flex;align-items:center;gap:.7rem;padding:.35rem .8rem;color:#dce7dd;font-size:.9rem}select{background:#182721;border:0;min-height:40px;max-width:48vw}a{color:inherit}
@@ -51,7 +51,8 @@ html:has(script[src*="/.netlify/scripts/hud"]) footer{
 
 #timing{font-size:.86rem;padding:.4rem .7rem;border-radius:.5rem;background:#14211ef0;color:#e4f1e8;text-align:center}
 
-body[data-phase="framing"] .indicator{background:#ffd36a}
+body:is([data-phase="framing"],[data-phase="placed"],[data-phase="recover"],[data-phase="uncertain"]) .indicator{background:#ffd36a}
+body[data-phase="walking"] .indicator{background:#55ff96}
 #tableTest{width:min(90vw,23rem);padding:1.35rem;color:#f8f8f0;background:#172724;border:1px solid #728078;border-radius:1.2rem}
 #tableTest::backdrop{background:#0a1514e8}
 #tableTest h2{font:normal 1.8rem Georgia,serif;margin:0}
