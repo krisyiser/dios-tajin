@@ -4,15 +4,15 @@ const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.p
 let revision=0, mode, stream, world, phase, watchdog;
 const guidance={
   opening:['Abriendo la cámara','Permite el acceso a la cámara trasera.'],
-  loading:['Busca el círculo del piso','Encuádralo desde donde tomarás la foto.'],
+  loading:['Busca el cuadrado negro del piso','Encuádralo desde donde tomarás la foto.'],
   motion:['Mantén el monolito en su lugar','Activa el movimiento para mantener la pieza al levantar el celular.','Continuar'],
   steady:['Mantén el celular quieto','Estamos fijando la base en el centro del círculo.'],
-  scan:['Apunta al círculo de la lona','Encuadra el círculo completo desde tu lugar para la foto.'],
-  waitingStone:['Señal reconocida','Mantén el círculo a la vista mientras carga el monolito.'],
+  scan:['Apunta al cuadrado negro','Incluye las cuatro esquinas del cuadrado desde tu lugar para la foto.'],
+  waitingStone:['Señal reconocida','Mantén la lona a la vista mientras carga el monolito.'],
   rise:['El monolito está emergiendo','Mantén la cámara apuntando a la señal.'],
   placed:['Monolito fijo','Levanta el celular desde tu lugar para encuadrar.','Tomar foto'],
   imageOnly:['Mantén la lona a la vista','Para sacar la lona del encuadre, permite el acceso al movimiento y vuelve a abrir la cámara.','Tomar foto'],
-  lost:['Vuelve a encuadrar el círculo','Apunta de nuevo a la lona desde donde estás. La pieza volverá al centro.'],
+  lost:['Encuadra el cuadrado completo','Apunta de nuevo a la lona desde donde estás. La pieza volverá al centro.'],
   cameraDenied:['Permite el acceso a la cámara','Habilita la cámara en los permisos de este sitio y vuelve a intentarlo.','Reintentar'],
   noCamera:['Cámara no disponible','Abre el enlace en el navegador de tu celular o toca Objeto para explorar la pieza.','Reintentar'],
   error:['No se pudo iniciar la realidad aumentada','Prueba en Safari o Chrome desde tu celular. También puedes tocar Objeto.','Reintentar'],
@@ -83,8 +83,8 @@ let preparation;
 function prepareTracking(){
   if(!preparation){
     preparation=import('./mundo.js').then(async module=>{
-      const [xr,target]=await Promise.all([module.loadEngine(),module.loadTarget()]);
-      return {module,xr,target};
+      const xr=await module.loadEngine();
+      return {module,xr};
     })
       .catch(error=>{preparation=null;throw error});
   }
@@ -110,7 +110,7 @@ async function track(token){
   const mark=timer();
   show('loading');
   try{
-    const {module,xr,target}=await prepareTracking();
+    const {module,xr}=await prepareTracking();
     if(token!==revision)return;
     releasePreview();
     // Release the preview camera before the tracking engine opens it on iOS.
@@ -130,7 +130,7 @@ async function track(token){
       show(state==='placed' && !useWorld?'imageOnly':state);
     };
     watchdog=setTimeout(()=>onState('error'),35000);
-    const session=module.startWorld(xr,canvas,target,onState,mark,useWorld);
+    const session=module.startWorld(xr,canvas,onState,mark,useWorld);
     world=session;
     const stone=await module.loadStone();
     if(token===revision)session.setStone(stone);

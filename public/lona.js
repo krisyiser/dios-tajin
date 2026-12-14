@@ -2,10 +2,15 @@ import * as THREE from 'three';
 import {Detector} from './vendor/aruco/detector.js';
 
 // Coordinates are metres on the final 1000 mm banner, oriented with print top at +Y.
-const SIDE = .434;
-const TO_CENTER = new THREE.Vector3(.173,-.003,0);
+// Order matches the TAJIN dictionary. The first print has an off-centre tag.
+const PRINTS = [
+  {side:.434, center:new THREE.Vector3(.173,-.003,0)},
+  {side:.630, center:new THREE.Vector3()}
+];
 
-export function bannerPose(corners, camera, viewport, videoSize){
+export function bannerPose(corners, camera, viewport, videoSize, id=0){
+  const print=PRINTS[id];
+  if(!print)return;
   // Match the centered cover crop used by the engine to display the camera feed.
   const cover=Math.max(viewport.width/videoSize.width,viewport.height/videoSize.height);
   const proj=camera.projectionMatrix.elements;
@@ -15,7 +20,7 @@ export function bannerPose(corners, camera, viewport, videoSize){
     return new THREE.Vector3((nx+proj[8])/proj[0],(ny+proj[9])/proj[5],-1);
   });
   // Opposite corners of a square have the same midpoint in 3D. Solve the
-  // relative depth of each ray, then recover the metric distance from SIDE.
+  // relative depth of each ray, then recover the metric distance from the print.
   const [a,b,c,d]=rays;
   const system=new THREE.Matrix3().set(b.x,-c.x,d.x,b.y,-c.y,d.y,b.z,-c.z,d.z);
   if(Math.abs(system.determinant())<1e-7)return;
@@ -35,7 +40,7 @@ export function bannerPose(corners, camera, viewport, videoSize){
   const xx=right.lengthSq(),yy=up.lengthSq(),xy=right.dot(up);
   const sideSquared=(xx+yy+Math.hypot(xx-yy,2*xy))/2;
   if(!Number.isFinite(sideSquared) || sideSquared<=0)return;
-  const metric=SIDE/Math.sqrt(sideSquared);
+  const metric=print.side/Math.sqrt(sideSquared);
   position.multiplyScalar(metric);
   if(position.z>-.15 || position.z<-10)return;
   // The two possible tilts mirror one another. Use the measured perspective
@@ -49,7 +54,7 @@ export function bannerPose(corners, camera, viewport, videoSize){
   const normal=new THREE.Vector3().crossVectors(right,up).normalize();
   up.crossVectors(normal,right);
   const rotation=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,up,normal));
-  position.add(TO_CENTER.clone().applyQuaternion(rotation));
+  position.add(print.center.clone().applyQuaternion(rotation));
   camera.updateMatrixWorld();
   position.applyMatrix4(camera.matrixWorld);
   rotation.premultiply(camera.getWorldQuaternion(new THREE.Quaternion()));
@@ -70,6 +75,9 @@ export function makeBannerScanner(){
     if(buffer.width!==width||buffer.height!==height){buffer.width=width;buffer.height=height}
     ctx.drawImage(video,0,0,width,height);
     const tags=detector.detect(ctx.getImageData(0,0,width,height));
-    if(tags.length===1)return bannerPose(tags[0].corners,camera,viewport,buffer);
+    if(tags.length!==1)return;
+    const {corners,id,hammingDistance}=tags[0];
+    const pose=bannerPose(corners,camera,viewport,buffer,id);
+    if(pose)return {...pose,id,exact:hammingDistance===0};
   };
 }

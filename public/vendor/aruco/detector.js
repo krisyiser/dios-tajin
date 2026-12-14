@@ -1,4 +1,4 @@
-// js-aruco2 2.0.0, ES module with the single registered banner code.
+// js-aruco2 2.0.0, ES module with the registered banner codes.
 /*
 Copyright (c) 2011 Juan Mellado
 
@@ -772,7 +772,7 @@ var AR = {};
 
 
 
-AR.DICTIONARIES = { TAJIN: {nBits:25, tau:2, codeList:[0xad36b9]} };
+AR.DICTIONARIES = { TAJIN: {nBits:25, tau:2, codeList:[0xad36b9, 0x7287d3]} };
 
 AR.Dictionary = function (dicName) {
   this.codes = {};
@@ -833,7 +833,7 @@ AR.Dictionary.prototype.find = function (bits) {
   for (i = 0; i < this.codeList.length; i++) {
     var code = this.codeList[i];
     var distance = this._hammingDistance(val, code);
-    if (this._hammingDistance(val, code) < this.tau) {
+    if (distance < this.tau) {
       if (!minFound || minFound.distance > distance) {
         minFound = {
           id: this.codes[code].id,
@@ -991,11 +991,29 @@ AR.Detector.prototype.detectMJPEGStream = function (chunk) {
 
 AR.Detector.prototype.detect = function (image) {
   CV.grayscale(image, this.grey);
+  // Find the solid outer square first. Bridge hairline gaps between paper
+  // tiles before tracing contours, then read the code from the original grey.
+  var grey = this.grey.data, mask = this.thres.data, w = image.width;
+  var length = w * image.height;
+  this.thres.width = w;
+  this.thres.height = image.height;
+  var threshold = 88;
+  for (var i = 0; i < length; i++) {
+    var x = i % w;
+    var dark = grey[i] < threshold ||
+      (x > 0 && x < w-1 && grey[i-1] < threshold && grey[i+1] < threshold) ||
+      (i >= w && i < length-w && grey[i-w] < threshold && grey[i+w] < threshold);
+    mask[i] = dark ? 255 : 0;
+  }
+  var tags = this.decodeSquares();
+  if (tags.length) return tags;
   CV.adaptiveThreshold(this.grey, this.thres, 2, 7);
+  return this.decodeSquares();
+};
+
+AR.Detector.prototype.decodeSquares = function () {
   this.contours = CV.findContours(this.thres, this.binary);
-  //Scale Fix: https://stackoverflow.com/questions/35936397/marker-detection-on-paper-sheet-using-javascript
-  //this.candidates = this.findCandidates(this.contours, image.width * 0.20, 0.05, 10);
-  this.candidates = this.findCandidates(this.contours, image.width * 0.01, 0.05, 10);
+  this.candidates = this.findCandidates(this.contours, 50, 0.035, 10);
   this.candidates = this.clockwiseCorners(this.candidates);
   this.candidates = this.notTooNear(this.candidates, 3);
 
@@ -1100,22 +1118,28 @@ AR.Detector.prototype.findMarkers = function (imageSrc, candidates, warpSize) {
     var cells = this.homography, side = this.dictionary.markSize;
     cells.width = cells.height = side;
     cells.data.length = side * side;
+    // A thin paper seam or reflection can cross one row of samples.
+    // Use the median to keep it from flipping an otherwise dark cell.
+    var offsets = [0.27, 0.5, 0.73], samples = [];
     for (var row = 0; row < side; row++) {
       for (var col = 0; col < side; col++) {
-        var sum = 0;
-        for (var dy of [0.32, 0.68]) for (var dx of [0.32, 0.68]) {
+        samples.length = 0;
+        for (var dy of offsets) for (var dx of offsets) {
           var u = (col+dx)/side, v = (row+dy)/side;
           var z = map[6]*u + map[7]*v + 1;
           var x = Math.round((map[0]*u + map[1]*v + map[2])/z);
           var y = Math.round((map[3]*u + map[4]*v + map[5])/z);
-          sum += imageSrc.data[y*imageSrc.width+x];
+          samples.push(imageSrc.data[y*imageSrc.width+x]);
         }
-        cells.data[row*side+col] = sum/4;
+        cells.data[row*side+col] = samples.sort(function(a,b){return a-b;})[4];
       }
     }
-    var lo = Math.min.apply(null,cells.data), hi = Math.max.apply(null,cells.data);
-    if (hi-lo<35) continue;
-    var mid = (lo+hi)/2;
+    var sorted = cells.data.slice().sort(function(a,b){return a-b;});
+    // Both layouts have a dark border and at least five white cells.
+    // Estimate the two levels without relying on extrema in shadow or glare.
+    var lo = sorted[12], hi = sorted[44];
+    if (hi-lo<40) continue;
+    var mid = lo + (hi-lo)*.42;
     for (var cell=0;cell<cells.data.length;cell++) cells.data[cell]=cells.data[cell]>mid?255:0;
     marker = this.getMarker(cells, candidate);
     if (marker) {
