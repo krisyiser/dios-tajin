@@ -1,2 +1,6 @@
 /monolito-surcos.glb
   Content-Type: model/gltf-binary
+
+/bloques/*
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: application/octet-stream

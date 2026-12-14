@@ -1,3 +1,5 @@
+import {modelBytes,modelURL} from './piedra.js';
+
 const $=id=>document.getElementById(id);
 const preview=$('preview'), canvas=$('mundo'), object=$('pieza'), action=$('action');
 const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -56,9 +58,9 @@ async function openObject(){
   show('objectLoading');
   try{
     if(!viewerModule)viewerModule=import('./model-viewer.min.js').catch(e=>{viewerModule=null;throw e});
-    await viewerModule;
+    const [,url]=await Promise.all([viewerModule,modelURL()]);
     if(token!==revision)return;
-    if(!object.src)object.src='./monolito-surcos.glb';
+    if(!object.src)object.src=url;
     if(object.loaded)show(mobile?'object':'desktop');
   }catch{if(token===revision)show('objectError')}
 }
@@ -145,10 +147,11 @@ async function openCamera(){
   if(!navigator.mediaDevices?.getUserMedia){show('noCamera');return}
   // Warm the tracking engine while the visitor grants camera access.
   void prepareTracking().catch(()=>{});
+  void modelBytes().catch(()=>{});
   try{
     const capture=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
     if(token!==revision){capture.getTracks().forEach(t=>t.stop());return}
-    // Start fetching the model while permissions and image tracking are prepared.
+    // Decode the shared model while the motion permission is pending.
     void import('./mundo.js').then(module=>module.loadStone()).catch(()=>{});
     stream=capture;preview.srcObject=capture;preview.hidden=false;
     await preview.play().catch(()=>{});

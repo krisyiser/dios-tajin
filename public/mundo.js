@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import {makeBannerScanner} from './lona.js';
 
+import {modelBytes} from './piedra.js';
+
 let asset, engine;
 export function loadStone() {
-  if (!asset) asset = import('./vendor/three/examples/jsm/loaders/GLTFLoader.js').then(({GLTFLoader}) => new GLTFLoader().loadAsync('./monolito-surcos.glb')).then(gltf => gltf.scene).catch(e => {asset = null; throw e});
+  if(!asset){
+    asset=Promise.all([import('./vendor/three/examples/jsm/loaders/GLTFLoader.js'),modelBytes()])
+      .then(([{GLTFLoader},bytes])=>new GLTFLoader().parseAsync(bytes,''))
+      .then(gltf=>gltf.scene)
+      .catch(error=>{asset=null;throw error});
+  }
   return asset;
 }
 export function loadEngine() {
